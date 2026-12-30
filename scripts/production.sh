@@ -7,13 +7,15 @@ compose() {
   docker compose -p watched-production -f "$ROOT_DIR/compose.production.yml" "$@"
 }
 
-require_env_file() {
+prepare_runtime() {
   for file in .env.production.api.local .env.production.client.local; do
     if [[ ! -f "$ROOT_DIR/$file" ]]; then
       echo "Create $file from ${file%.local}.example before running production services." >&2
       exit 1
     fi
   done
+  # Create the bind mount as the project owner before Docker starts the API.
+  mkdir -p "$ROOT_DIR/packages/api/private-uploads"
 }
 
 require_local_images() {
@@ -49,7 +51,7 @@ case "${1:-}" in
     fi
     ;;
   migrate)
-    require_env_file
+    prepare_runtime
     require_local_images watched-api:local postgres:16-alpine
     compose up -d --no-build --pull never \
       --wait --wait-timeout 60 db
@@ -58,7 +60,7 @@ case "${1:-}" in
       -d dist/database/data-source.js
     ;;
   start)
-    require_env_file
+    prepare_runtime
     require_local_images watched-api:local watched-client:local postgres:16-alpine
     compose config --quiet
     trap stop_stack EXIT

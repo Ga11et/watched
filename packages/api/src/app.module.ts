@@ -16,6 +16,7 @@ import { MoviesModule } from './movies/movies.module';
 import { SeriesModule } from './series/series.module';
 import { BooksModule } from './books/books.module';
 import { AuthorsModule } from './authors/authors.module';
+import { FilesModule } from './files/files.module';
 import { PublishersModule } from './publishers/publishers.module';
 import { DevelopersModule } from './developers/developers.module';
 import { UserListsModule } from './user-lists/user-lists.module';
@@ -39,6 +40,7 @@ import { getDatabaseOptions } from './database/database.config';
     SeriesModule,
     BooksModule,
     AuthorsModule,
+    FilesModule,
     PublishersModule,
     DevelopersModule,
     AuthModule,
@@ -62,6 +64,7 @@ export class AppModule implements NestModule {
       .apply(AuthMiddleware)
       .forRoutes(
         { path: 'auth/me', method: RequestMethod.GET },
+        { path: 'files', method: RequestMethod.POST },
         { path: 'users', method: RequestMethod.ALL },
         { path: 'users/(.*)', method: RequestMethod.ALL },
         { path: 'books', method: RequestMethod.GET },

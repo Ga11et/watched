@@ -55,6 +55,31 @@ pnpm test
 The command runs only `test/**/*.e2e-spec.ts` in Docker and removes the temporary
 PostgreSQL environment on exit. See the [API test rules](../../docs/rules/tests.md).
 
+## File uploads
+
+Apply the `MediaFiles` migration before starting the updated API. The development
+stack runs migrations on startup. The API streams uploads to `packages/api/private-uploads/`
+under server-generated names. PostgreSQL stores the relative path, declared content
+type, owner, expiration and attachment. Back up this directory alongside the database.
+Only the separate `uploads/` directory is served as static content.
+
+1. Send one `file` to `POST /files` as `multipart/form-data` with a Bearer token
+   for a user or administrator. The API accepts any file without a size limit,
+   format check, decoding or conversion. The response contains `id` and `expiresAt`.
+2. Within 24 hours, a consuming module can attach the upload using `FilesService.attach`
+   in the same transaction that saves its record. The upload must belong to the
+   acting user. Each file can be attached to a single record and field.
+3. Only attached files are publicly available at `GET /files/:id`. The response
+   streams the original bytes with the declared `image/*` type and uses
+   `application/octet-stream` for other uploads.
+
+Detach a file in the transaction changing its record and call `removeDetached`
+with its previous public path after committing. To delete expired uploads and
+retry cleanup of detached files, run `pnpm --filter api files:cleanup` with the
+API database environment configured. In the production API container, run
+`node dist/files/commands/cleanup-files.command.js`. The command is idempotent
+and runs on demand.
+
 ## Deployment
 
 When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.

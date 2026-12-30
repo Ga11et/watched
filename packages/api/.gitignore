@@ -10,6 +10,7 @@
 /dist
 /build
 /uploads/**
+/private-uploads/
 
 # Environment variables
 .env
