@@ -20,17 +20,11 @@ export class UpdateAuthorAction {
     ids: { readonly ownerId: string; readonly authorId: string },
     dto: UpdateAuthorDto,
   ): Promise<UpdateAuthorResult> {
-    const photoUnavailable: UpdateAuthorResult = {
-      status: 'error',
-      details: { code: 'photo_unavailable' },
-      message: 'Фотография недоступна',
-    };
     let upload: UploadedFile | null = null;
     let newPhoto: string | null = null;
     let previousPhoto: string | null = null;
-    let result: UpdateAuthorResult;
     try {
-      result = await this.db.transaction(async (manager) => {
+      return await this.db.transaction(async (manager) => {
         const author = await this.authors.findByIdForUpdate(
           ids.authorId,
           manager,
@@ -70,7 +64,13 @@ export class UpdateAuthorAction {
             { ownerId: ids.ownerId, fileId: photoId },
             manager,
           );
-          if (!upload) return photoUnavailable;
+          if (!upload) {
+            return {
+              status: 'error',
+              details: { code: 'photo_unavailable' },
+              message: 'Фотография недоступна',
+            };
+          }
           newPhoto = await this.authors.savePhoto(upload);
         }
         if (photoChanged) {
@@ -85,29 +85,37 @@ export class UpdateAuthorAction {
         };
       });
     } catch (error: unknown) {
+      // После отката нужны и временная загрузка, и прежняя фотография.
+      upload = null;
+      previousPhoto = null;
       if (newPhoto) {
         await this.authors
           .removePhoto(newPhoto)
           .catch((cleanupError: unknown) => this.logger.warn(cleanupError));
       }
-      if (isMissingPhotoFile(error)) return photoUnavailable;
+      if (isMissingPhotoFile(error)) {
+        return {
+          status: 'error',
+          details: { code: 'photo_unavailable' },
+          message: 'Фотография недоступна',
+        };
+      }
       return {
         status: 'error',
         details: { code: 'internal_error' },
         message: 'Не удалось обновить автора',
       };
+    } finally {
+      if (upload) {
+        await this.files
+          .removeFile(upload)
+          .catch((error: unknown) => this.logger.warn(error));
+      }
+      if (previousPhoto !== null) {
+        await this.authors
+          .removePhoto(previousPhoto)
+          .catch((error: unknown) => this.logger.warn(error));
+      }
     }
-
-    if (upload) {
-      await this.files
-        .removeFile(upload)
-        .catch((error: unknown) => this.logger.warn(error));
-    }
-    if (previousPhoto !== null) {
-      await this.authors
-        .removePhoto(previousPhoto)
-        .catch((error: unknown) => this.logger.warn(error));
-    }
-    return result;
   }
 }
