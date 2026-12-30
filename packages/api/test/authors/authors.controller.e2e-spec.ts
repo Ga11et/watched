@@ -1,6 +1,6 @@
 import type { OpenAPIObject } from '@nestjs/swagger';
 import { randomUUID } from 'node:crypto';
-import { access, readdir, rm } from 'node:fs/promises';
+import { access, readdir, rm, writeFile } from 'node:fs/promises';
 import request from 'supertest';
 import { Author } from '../../src/authors/entities/author.entity';
 import { Book } from '../../src/books/entities/book.entity';
@@ -137,6 +137,7 @@ describe('AuthorsController (e2e)', () => {
   const keepComment = author('Le Guin', { comment: 'Сохранить' });
   const photoEdit = author('Mary Shelley');
   const failedPhotoEdit = author('Margaret Atwood');
+  const missingOriginalEdit = author('Kazuo Ishiguro');
   const rolledBackEdit = author('James Baldwin');
   const photoDelete = author('Kurt Vonnegut');
   const rolledBackDelete = author('Tove Jansson');
@@ -217,6 +218,7 @@ describe('AuthorsController (e2e)', () => {
     keepComment,
     photoEdit,
     failedPhotoEdit,
+    missingOriginalEdit,
     rolledBackEdit,
     photoDelete,
     rolledBackDelete,
@@ -1167,6 +1169,28 @@ describe('AuthorsController (e2e)', () => {
       } finally {
         await editAuthor(id).send({ photoId: null });
         await saveAuthors(failedPhotoEdit);
+      }
+    });
+
+    it('позволяет повторить PATCH с тем же photoId после восстановления файла', async () => {
+      const { id } = missingOriginalEdit;
+      const photoId = await uploadPhoto();
+      const path = await photoPath(photoId);
+      await rm(path);
+      try {
+        await editAuthor(id)
+          .send({ photoId, comment: 'Подмена' })
+          .expect(422, validation('photoId', 'Фотография недоступна'));
+        await readAuthor(id).expect(200, missingOriginalEdit);
+
+        await writeFile(path, PNG_IMAGE, { flag: 'wx' });
+        const retried = await editAuthor(id).send({ photoId }).expect(200);
+        await request(api.server)
+          .get(publicPhoto(retried.body))
+          .expect(200, PNG_IMAGE);
+      } finally {
+        await editAuthor(id).send({ photoId: null });
+        await saveAuthors(missingOriginalEdit);
       }
     });
 

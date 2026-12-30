@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { FilesService } from '../../files/files.service';
 import type { UploadedFile } from '../../files/files.types';
-import { AuthorsService, PhotoUnavailableError } from '../authors.service';
+import { AuthorsService, isMissingPhotoFile } from '../authors.service';
 import type { AuthorWriteResult } from '../authors.types';
 import type { UpdateAuthorDto } from '../dto/body/update-author.dto';
 
@@ -20,6 +20,11 @@ export class UpdateAuthorAction {
     ids: { readonly ownerId: string; readonly authorId: string },
     dto: UpdateAuthorDto,
   ): Promise<AuthorWriteResult> {
+    const photoUnavailable: AuthorWriteResult = {
+      status: 'error',
+      details: { code: 'photo_unavailable' },
+      message: 'Фотография недоступна',
+    };
     let upload: UploadedFile | null = null;
     let newPhoto: string | null = null;
     let previousPhoto: string | null = null;
@@ -65,7 +70,7 @@ export class UpdateAuthorAction {
             { ownerId: ids.ownerId, fileId: photoId },
             manager,
           );
-          if (!upload) throw new PhotoUnavailableError();
+          if (!upload) return photoUnavailable;
           newPhoto = await this.authors.savePhoto(upload);
         }
         if (photoChanged) {
@@ -85,13 +90,7 @@ export class UpdateAuthorAction {
           .removePhoto(newPhoto)
           .catch((cleanupError: unknown) => this.logger.warn(cleanupError));
       }
-      if (error instanceof PhotoUnavailableError) {
-        return {
-          status: 'error',
-          details: { code: 'photo_unavailable' },
-          message: error.message,
-        };
-      }
+      if (isMissingPhotoFile(error)) return photoUnavailable;
       return {
         status: 'error',
         details: { code: 'internal_error' },

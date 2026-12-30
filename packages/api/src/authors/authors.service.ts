@@ -21,10 +21,15 @@ const extensions = new Map([
   ['image/avif', '.avif'],
 ]);
 
-export class PhotoUnavailableError extends Error {
-  constructor() {
-    super('Фотография недоступна');
-  }
+export function isMissingPhotoFile(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    error.code === 'ENOENT' &&
+    'syscall' in error &&
+    error.syscall === 'copyfile'
+  );
 }
 
 @Injectable()
@@ -77,15 +82,8 @@ export class AuthorsService {
     const name = randomUUID() + (extensions.get(contentType) ?? '.bin');
     const folder = join('uploads', 'authors');
     await mkdir(folder, { recursive: true });
-    try {
-      await copyFile(path, join(folder, name), constants.COPYFILE_EXCL);
-      return `/uploads/authors/${name}`;
-    } catch (error: unknown) {
-      const hasCode =
-        typeof error === 'object' && error !== null && 'code' in error;
-      if (hasCode && error.code === 'ENOENT') throw new PhotoUnavailableError();
-      throw error;
-    }
+    await copyFile(path, join(folder, name), constants.COPYFILE_EXCL);
+    return `/uploads/authors/${name}`;
   }
 
   async removePhoto(photo: string): Promise<void> {

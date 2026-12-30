@@ -2,10 +2,9 @@ import { Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { FilesService } from '../../files/files.service';
 import type { UploadedFile } from '../../files/files.types';
-import { AuthorsService, PhotoUnavailableError } from '../authors.service';
+import { AuthorsService, isMissingPhotoFile } from '../authors.service';
 import type { AuthorWriteResult } from '../authors.types';
 import type { CreateAuthorDto } from '../dto/body/create-author.dto';
-import type { AuthorDto } from '../dto/response/author.dto';
 import { Author } from '../entities/author.entity';
 
 @Injectable()
@@ -22,11 +21,16 @@ export class CreateAuthorAction {
     ownerId: string,
     dto: CreateAuthorDto,
   ): Promise<AuthorWriteResult> {
+    const photoUnavailable: AuthorWriteResult = {
+      status: 'error',
+      details: { code: 'photo_unavailable' },
+      message: 'Фотография недоступна',
+    };
     let upload: UploadedFile | null = null;
     let newPhoto: string | null = null;
-    let saved: AuthorDto;
+    let result: AuthorWriteResult;
     try {
-      saved = await this.db.transaction(async (manager) => {
+      result = await this.db.transaction<AuthorWriteResult>(async (manager) => {
         const author = new Author();
         author.fullName = dto.fullName;
         author.comment = dto.comment ?? null;
@@ -36,11 +40,12 @@ export class CreateAuthorAction {
             { ownerId, fileId: dto.photoId },
             manager,
           );
-          if (!upload) throw new PhotoUnavailableError();
+          if (!upload) return photoUnavailable;
           newPhoto = await this.authors.savePhoto(upload);
         }
         author.photo = newPhoto;
-        return this.authors.save(author, manager);
+        const saved = await this.authors.save(author, manager);
+        return { status: 'success', details: saved, message: 'Автор создан' };
       });
     } catch (error: unknown) {
       if (newPhoto) {
@@ -48,13 +53,7 @@ export class CreateAuthorAction {
           .removePhoto(newPhoto)
           .catch((cleanupError: unknown) => this.logger.warn(cleanupError));
       }
-      if (error instanceof PhotoUnavailableError) {
-        return {
-          status: 'error',
-          details: { code: 'photo_unavailable' },
-          message: error.message,
-        };
-      }
+      if (isMissingPhotoFile(error)) return photoUnavailable;
       return {
         status: 'error',
         details: { code: 'internal_error' },
@@ -67,6 +66,6 @@ export class CreateAuthorAction {
         .removeFile(upload)
         .catch((error: unknown) => this.logger.warn(error));
     }
-    return { status: 'success', details: saved, message: 'Автор создан' };
+    return result;
   }
 }
