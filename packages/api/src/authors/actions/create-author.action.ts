@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { FilesService } from '../../files/files.service';
 import type { UploadedFile } from '../../files/files.types';
-import { AuthorsService, isMissingPhotoFile } from '../authors.service';
+import { AuthorsService } from '../authors.service';
 import type { CreateAuthorResult } from '../authors.types';
 import type { CreateAuthorDto } from '../dto/body/create-author.dto';
 import { Author } from '../entities/author.entity';
@@ -47,20 +47,13 @@ export class CreateAuthorAction {
         const saved = await this.authors.save(author, manager);
         return { status: 'success', details: saved, message: 'Автор создан' };
       });
-    } catch (error: unknown) {
+    } catch {
       // После отката временная загрузка доступна для повторной попытки.
       upload = null;
       if (newPhoto) {
         await this.authors
           .removePhoto(newPhoto)
           .catch((cleanupError: unknown) => this.logger.warn(cleanupError));
-      }
-      if (isMissingPhotoFile(error)) {
-        return {
-          status: 'error',
-          details: { code: 'photo_unavailable' },
-          message: 'Фотография недоступна',
-        };
       }
       return {
         status: 'error',

@@ -21,17 +21,6 @@ const extensions = new Map([
   ['image/avif', '.avif'],
 ]);
 
-export function isMissingPhotoFile(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    error.code === 'ENOENT' &&
-    'syscall' in error &&
-    error.syscall === 'copyfile'
-  );
-}
-
 @Injectable()
 export class AuthorsService {
   constructor(private readonly authors: AuthorsRepository) {}

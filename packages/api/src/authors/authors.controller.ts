@@ -119,7 +119,7 @@ export class AuthorsController {
   })
   @ApiUnprocessableEntityResponse({
     type: ApiErrorDto,
-    description: 'Недопустимые поля автора или недоступная загрузка',
+    description: 'Недопустимые поля автора, включая photoId',
   })
   async create(
     @Req() request: RequestWithUser,
@@ -159,7 +159,7 @@ export class AuthorsController {
   })
   @ApiUnprocessableEntityResponse({
     type: ApiErrorDto,
-    description: 'Недопустимые поля автора или недоступная загрузка',
+    description: 'Недопустимые поля автора, включая photoId',
   })
   async update(
     @Req() request: RequestWithUser,

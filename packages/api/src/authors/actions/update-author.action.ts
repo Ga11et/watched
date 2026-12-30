@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { FilesService } from '../../files/files.service';
 import type { UploadedFile } from '../../files/files.types';
-import { AuthorsService, isMissingPhotoFile } from '../authors.service';
+import { AuthorsService } from '../authors.service';
 import type { UpdateAuthorResult } from '../authors.types';
 import type { UpdateAuthorDto } from '../dto/body/update-author.dto';
 
@@ -84,7 +84,7 @@ export class UpdateAuthorAction {
           message: 'Автор обновлён',
         };
       });
-    } catch (error: unknown) {
+    } catch {
       // После отката нужны и временная загрузка, и прежняя фотография.
       upload = null;
       previousPhoto = null;
@@ -92,13 +92,6 @@ export class UpdateAuthorAction {
         await this.authors
           .removePhoto(newPhoto)
           .catch((cleanupError: unknown) => this.logger.warn(cleanupError));
-      }
-      if (isMissingPhotoFile(error)) {
-        return {
-          status: 'error',
-          details: { code: 'photo_unavailable' },
-          message: 'Фотография недоступна',
-        };
       }
       return {
         status: 'error',

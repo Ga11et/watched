@@ -955,29 +955,42 @@ describe('AuthorsController (e2e)', () => {
       ]);
     });
 
-    it.each([
-      'чужой',
-      'просроченный',
-      'неизвестный',
-      'утраченный на диске',
-    ] as const)('одинаково отклоняет %s ID фотографии', async (kind) => {
-      const photoId =
-        kind === 'неизвестный'
-          ? MISSING_ID
-          : await uploadPhoto(kind === 'чужой' ? actors.user : actors.admin);
-      if (kind === 'просроченный') {
-        await api.db
-          .getRepository(MediaFile)
-          .update(photoId, { expiresAt: new Date(0) });
-      }
-      if (kind === 'утраченный на диске') {
-        await rm(await photoPath(photoId));
-      }
-      await createWithPhoto(photoId).expect(
-        422,
-        validation('photoId', 'Фотография недоступна'),
-      );
+    it('при пропаже оригинала возвращает 500 и позволяет повторить создание с тем же photoId', async () => {
+      const photoId = await uploadPhoto();
+      const path = await photoPath(photoId);
+      await rm(path);
+
+      await createWithPhoto(photoId).expect(500, {
+        status: 500,
+        message: 'Internal server error',
+        violations: {},
+      });
+
+      await writeFile(path, PNG_IMAGE, { flag: 'wx' });
+      const retried = await createWithPhoto(photoId).expect(201);
+      await request(api.server)
+        .get(publicPhoto(retried.body))
+        .expect(200, PNG_IMAGE);
     });
+
+    it.each(['чужой', 'просроченный', 'неизвестный'] as const)(
+      'одинаково отклоняет %s ID фотографии',
+      async (kind) => {
+        const photoId =
+          kind === 'неизвестный'
+            ? MISSING_ID
+            : await uploadPhoto(kind === 'чужой' ? actors.user : actors.admin);
+        if (kind === 'просроченный') {
+          await api.db
+            .getRepository(MediaFile)
+            .update(photoId, { expiresAt: new Date(0) });
+        }
+        await createWithPhoto(photoId).expect(
+          422,
+          validation('photoId', 'Фотография недоступна'),
+        );
+      },
+    );
 
     it.each(invalidFields)('отклоняет $reason', async ({ fields, error }) => {
       await request(api.server)
@@ -1194,15 +1207,17 @@ describe('AuthorsController (e2e)', () => {
       }
     });
 
-    it('позволяет повторить PATCH с тем же photoId после восстановления файла', async () => {
+    it('при пропаже оригинала возвращает 500 и позволяет повторить PATCH с тем же photoId', async () => {
       const { id } = missingOriginalEdit;
       const photoId = await uploadPhoto();
       const path = await photoPath(photoId);
       await rm(path);
       try {
-        await editAuthor(id)
-          .send({ photoId, comment: 'Подмена' })
-          .expect(422, validation('photoId', 'Фотография недоступна'));
+        await editAuthor(id).send({ photoId, comment: 'Подмена' }).expect(500, {
+          status: 500,
+          message: 'Internal server error',
+          violations: {},
+        });
         await readAuthor(id).expect(200, missingOriginalEdit);
 
         await writeFile(path, PNG_IMAGE, { flag: 'wx' });
