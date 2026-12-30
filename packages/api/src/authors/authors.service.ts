@@ -25,7 +25,7 @@ const extensions = new Map([
 export class AuthorsService {
   constructor(private readonly authors: AuthorsRepository) {}
 
-  toAuthorDto(author: Author): AuthorDto {
+  private toAuthorDto(author: Author): AuthorDto {
     return {
       id: author.id,
       fullName: author.fullName,

@@ -35,46 +35,33 @@ export class UpdateAuthorAction {
           };
         }
 
-        const {
-          fullName = author.fullName,
-          comment = author.comment,
-          photoId,
-        } = dto;
-        const photoChanged =
-          photoId !== undefined && (photoId !== null || author.photo !== null);
-        if (
-          fullName === author.fullName &&
-          comment === author.comment &&
-          !photoChanged
-        ) {
-          return {
-            status: 'skip',
-            details: this.authors.toAuthorDto(author),
-            message: 'Данные автора не изменились',
-          };
+        if (dto.fullName !== undefined) {
+          author.fullName = dto.fullName;
+        }
+        if (dto.comment !== undefined) {
+          author.comment = dto.comment;
         }
 
-        author.fullName = fullName;
-        author.comment = comment;
-        author.updatedAt = new Date();
-        if (photoId != null) {
-          upload = await this.files.take(
-            { ownerId: ids.ownerId, fileId: photoId },
-            manager,
-          );
-          if (!upload) {
-            return {
-              status: 'error',
-              details: { code: 'photo_unavailable' },
-              message: 'Фотография недоступна',
-            };
+        if (dto.photoId !== undefined) {
+          if (dto.photoId !== null) {
+            upload = await this.files.take(
+              { ownerId: ids.ownerId, fileId: dto.photoId },
+              manager,
+            );
+            if (!upload) {
+              return {
+                status: 'error',
+                details: { code: 'photo_unavailable' },
+                message: 'Фотография недоступна',
+              };
+            }
+            newPhoto = await this.authors.savePhoto(upload);
           }
-          newPhoto = await this.authors.savePhoto(upload);
-        }
-        if (photoChanged) {
           previousPhoto = author.photo;
           author.photo = newPhoto;
         }
+
+        author.updatedAt = new Date();
         const saved = await this.authors.save(author, manager);
         return {
           status: 'success',

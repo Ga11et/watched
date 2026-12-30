@@ -9,12 +9,15 @@ export type CreateAuthorResult = Exclude<
   { status: 'skip' }
 >;
 
-export type UpdateAuthorResult = ActionResult<
-  AuthorDto,
-  {
-    readonly code: 'author_not_found' | 'photo_unavailable' | 'internal_error';
-  },
-  AuthorDto
+export type UpdateAuthorResult = Exclude<
+  ActionResult<
+    AuthorDto,
+    {
+      readonly code:
+        'author_not_found' | 'photo_unavailable' | 'internal_error';
+    }
+  >,
+  { status: 'skip' }
 >;
 
 export type DeleteAuthorResult = Exclude<

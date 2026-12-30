@@ -1082,10 +1082,21 @@ describe('AuthorsController (e2e)', () => {
       },
       { original: alreadyCleared, fields: { photoId: null, comment: null } },
     ])(
-      'сохраняет updatedAt, когда $fields не меняют данные',
+      'обновляет updatedAt, даже когда $fields не меняют данные',
       async ({ original, fields }) => {
-        await editAuthor(original.id).send(fields).expect(200, original);
-        await readAuthor(original.id).expect(200, original);
+        try {
+          const response = await editAuthor(original.id)
+            .send(fields)
+            .expect(200);
+          expect(response.body).toEqual({ ...original, updatedAt: timestamp });
+          expect(response.body).not.toHaveProperty(
+            'updatedAt',
+            original.updatedAt,
+          );
+          await readAuthor(original.id).expect(200, response.body);
+        } finally {
+          await saveAuthors(original);
+        }
       },
     );
 

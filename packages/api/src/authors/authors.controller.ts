@@ -141,7 +141,7 @@ export class AuthorsController {
   @ApiOperation({
     summary: 'Обновить автора',
     description:
-      'ADMIN может обновить отдельные поля. Пропущенные поля сохраняются. Значение null очищает comment или снимает фотографию по photoId. Для замены фото передайте ID собственной загрузки из POST /files. Если данные не изменились, updatedAt остаётся прежним.',
+      'ADMIN может обновить отдельные поля. Пропущенные поля сохраняются. Значение null очищает comment или снимает фотографию по photoId. Для замены фото передайте ID собственной загрузки из POST /files. Каждый успешный PATCH обновляет updatedAt, в том числе при передаче прежних значений или пустого объекта {}.',
   })
   @ApiOkResponse({ type: AuthorDto })
   @ApiBadRequestResponse({
