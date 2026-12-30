@@ -12,7 +12,7 @@
 | Вход, результат публичной операции или тип для нескольких файлов одного ресурса | `<ресурс>.types.ts` у владельца            | `auth/auth.types.ts` → `AuthUser`, `JwtPayload`  |
 | Контракт для другого модуля                                                     | `<ресурс>.types.ts` у владельца операции   | `books/books.types.ts` → `BookForList`           |
 | Деталь реализации одного файла                                                  | Рядом с местом использования, без `export` | `EditableUserFields` в `users/users.service.ts`  |
-| HTTP-запрос или ответ                                                           | Отдельный класс в `dto/<имя>.dto.ts`       | `users/dto/update-user.dto.ts` → `UpdateUserDto` |
+| HTTP-запрос или ответ                                                           | Класс в `dto/<группа>/<имя>.dto.ts`        | `dto/body/upload-file.dto.ts` → `UploadFileDto`  |
 | Модель хранения и связи TypeORM                                                 | Класс в `entities/<имя>.entity.ts`         | `users/entities/user.entity.ts` → `User`         |
 | Константа или перечисление, нужное нескольким слоям во время выполнения         | `<ресурс>.constants.ts` у владельца        | Значения ролей для policy, валидации и Swagger   |
 
@@ -108,6 +108,10 @@ const visibleByStatus = {
 `switch` с [проверкой через `never`](https://www.typescriptlang.org/docs/handbook/2/narrowing.html#exhaustiveness-checking).
 
 ## DTO и проверка данных
+
+Группу выбирайте по [назначению DTO](api-architecture.md#файлы-и-папки).
+Для `@Body()`, `@Param()` и `@Query()` используйте соответственно `body/`, `params/`
+и `query/`. Классы ответов размещайте в `response/`, включая общие ответы об ошибках.
 
 На входе HTTP согласуйте TypeScript, [валидаторы Nest](https://docs.nestjs.com/techniques/validation)
 и [схему OpenAPI](https://docs.nestjs.com/openapi/types-and-parameters). `ApplicationValidationPipe`

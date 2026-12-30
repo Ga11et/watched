@@ -7,13 +7,18 @@ compose() {
   docker compose -p watched-production -f "$ROOT_DIR/compose.production.yml" "$@"
 }
 
-prepare_runtime() {
+require_env_file() {
+  local file
   for file in .env.production.api.local .env.production.client.local; do
     if [[ ! -f "$ROOT_DIR/$file" ]]; then
       echo "Create $file from ${file%.local}.example before running production services." >&2
       exit 1
     fi
   done
+}
+
+prepare_runtime() {
+  require_env_file
   # Create the bind mount as the project owner before Docker starts the API.
   mkdir -p "$ROOT_DIR/packages/api/private-uploads"
 }

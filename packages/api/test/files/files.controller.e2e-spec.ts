@@ -1,4 +1,4 @@
-import { access, readFile } from 'node:fs/promises';
+import { access, mkdir, readFile, rename, rmdir } from 'node:fs/promises';
 import request from 'supertest';
 import { cleanupFiles } from '../../src/files/commands/cleanup-files.command';
 import { MediaFile } from '../../src/files/entities/media-file.entity';
@@ -141,6 +141,34 @@ describe('FilesController (e2e)', () => {
     await expect(access(path)).rejects.toMatchObject({ code: 'ENOENT' });
     expect(await cleanupFiles(api.db)).toBe(0);
     await access(freshPath);
+  });
+
+  it('после ошибки очистка удаляет остальные файлы и оставляет проблемный для повтора', async () => {
+    const first = await uploadFile();
+    const second = await uploadFile();
+    const firstPath = await privatePath(first);
+    const secondPath = await privatePath(second);
+    const uploads = api.db.getRepository(MediaFile);
+    await uploads.update(first, { expiresAt: new Date(0) });
+    await uploads.update(second, { expiresAt: new Date(1000) });
+
+    // Удаление каталога вместо файла завершится ошибкой даже под root.
+    const backup = `${firstPath}.bak`;
+    await rename(firstPath, backup);
+    await mkdir(firstPath);
+    try {
+      await expect(cleanupFiles(api.db)).rejects.toThrow(AggregateError);
+      await expect(access(secondPath)).rejects.toMatchObject({
+        code: 'ENOENT',
+      });
+    } finally {
+      await rmdir(firstPath);
+      await rename(backup, firstPath);
+    }
+
+    expect(await cleanupFiles(api.db)).toBe(1);
+    await expect(access(firstPath)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await cleanupFiles(api.db)).toBe(0);
   });
 
   it('очистка пропускает занятую загрузку и удаляет остальные просроченные файлы', async () => {

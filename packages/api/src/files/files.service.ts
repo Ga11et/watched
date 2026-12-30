@@ -74,17 +74,36 @@ export class FilesService {
 
   async deleteExpired(): Promise<number> {
     const expiredBy = new Date();
+    const failures = new Map<string, unknown>();
     let deleted = 0;
     while (true) {
-      const removed = await this.db.transaction(async (manager) => {
-        const file = await this.files.findExpiredForUpdate(expiredBy, manager);
+      const found = await this.db.transaction(async (manager) => {
+        const file = await this.files.findExpiredForUpdate(
+          expiredBy,
+          [...failures.keys()],
+          manager,
+        );
         if (!file) return false;
-        await rm(file.path, { force: true });
+
+        try {
+          await rm(file.path, { force: true });
+        } catch (error: unknown) {
+          // Запись остаётся для повтора при следующем запуске очистки.
+          failures.set(file.id, error);
+          return true;
+        }
         await this.files.remove(file.id, manager);
+        deleted++;
         return true;
       });
-      if (!removed) return deleted;
-      deleted++;
+      if (!found) break;
     }
+    if (failures.size) {
+      throw new AggregateError(
+        failures.values(),
+        `Удалено просроченных загрузок — ${deleted}, ошибок — ${failures.size}`,
+      );
+    }
+    return deleted;
   }
 }

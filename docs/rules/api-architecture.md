@@ -35,11 +35,18 @@ packages/api/src/users/
   users.rules.ts
   users.types.ts
   entities/user.entity.ts
-  dto/update-user.dto.ts
-  dto/user.dto.ts
+  dto/body/update-user.dto.ts
+  dto/params/user-id-params.dto.ts
+  dto/query/list-users-query.dto.ts
+  dto/response/user.dto.ts
   actions/delete-user.action.ts
   commands/delete-user.command.ts
 ```
+
+Размещайте DTO в подпапках `dto/` по назначению. Для тела запроса используйте
+`body/`, для параметров пути — `params/`, для параметров строки запроса — `query/`,
+для ответов — `response/`. В `common/dto/` используйте те же группы для общих
+контрактов, например `common/dto/response/api-error.dto.ts`.
 
 Для нескольких самостоятельных ресурсов в одном Nest-модуле повторите схему в подпапке
 ресурса. Например, в `user-lists/user-movies/` рядом лежат `user-movies.policy.ts`,
@@ -79,7 +86,7 @@ packages/api/src/users/
 | `<имя>.types.ts`                 | Хранит типы публичных операций и общие типы ресурса. Приватные детали одного файла остаются в нём.                                                                         |
 | `<имя>.constants.ts`             | Хранит общие значения ресурса, нужные во время выполнения, например константы и перечисления, которыми пользуются несколько слоёв.                                         |
 | `entities/<сущность>.entity.ts`  | Описывает хранение, связи TypeORM и перечисления, используемые только для хранения. Имя сущности в единственном числе.                                                     |
-| `dto/<класс>.dto.ts`             | Описывает запрос или ответ. Один класс на файл, например `ChangeUserRoleDto` → `change-user-role.dto.ts`. Вход проверяет class-validator. Оба DTO описывает Swagger.       |
+| `dto/<группа>/<класс>.dto.ts`    | Описывает запрос или ответ. Один класс на файл, например `ChangeUserRoleDto` → `change-user-role.dto.ts`. Вход проверяет class-validator. Оба DTO описывает Swagger.       |
 
 Инфраструктура Nest сохраняет имена вида `<имя>.<тип>.ts`, например `auth.middleware.ts`,
 `roles.guard.ts`, `api-exception.filter.ts`, `jwt.service.ts`. Доменная логика остаётся у ресурса.

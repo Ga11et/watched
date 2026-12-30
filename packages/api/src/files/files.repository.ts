@@ -1,6 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, LessThanOrEqual, Repository } from 'typeorm';
+import {
+  Any,
+  type EntityManager,
+  LessThanOrEqual,
+  Not,
+  Repository,
+} from 'typeorm';
 import { MediaFile } from './entities/media-file.entity';
 import type { UploadRef } from './files.types';
 
@@ -30,10 +36,14 @@ export class FilesRepository {
 
   findExpiredForUpdate(
     expiredBy: Date,
+    excludedIds: readonly string[],
     manager: EntityManager,
   ): Promise<MediaFile | null> {
     return manager.findOne(MediaFile, {
-      where: { expiresAt: LessThanOrEqual(expiredBy) },
+      where: {
+        expiresAt: LessThanOrEqual(expiredBy),
+        id: Not(Any(excludedIds)),
+      },
       order: { expiresAt: 'ASC' },
       lock: { mode: 'pessimistic_write', onLocked: 'skip_locked' },
     });
