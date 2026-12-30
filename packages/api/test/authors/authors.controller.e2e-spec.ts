@@ -139,6 +139,7 @@ describe('AuthorsController (e2e)', () => {
   const failedPhotoEdit = author('Margaret Atwood');
   const rolledBackEdit = author('James Baldwin');
   const photoDelete = author('Kurt Vonnegut');
+  const rolledBackDelete = author('Tove Jansson');
   const multipartEdit = author('Harper Lee');
   const legacyEdit = author('Louisa May Alcott');
   const deniedEdit = author('Virginia Woolf');
@@ -218,6 +219,7 @@ describe('AuthorsController (e2e)', () => {
     failedPhotoEdit,
     rolledBackEdit,
     photoDelete,
+    rolledBackDelete,
     multipartEdit,
     legacyEdit,
     deniedEdit,
@@ -1227,6 +1229,37 @@ describe('AuthorsController (e2e)', () => {
   });
 
   describe('DELETE /authors/:id', () => {
+    it('при отказе БД на COMMIT сохраняет автора и его фотографию', async () => {
+      const { id } = rolledBackDelete;
+      const photoId = await uploadPhoto();
+      // Отложенный внешний ключ позволяет выполнить DELETE, но отклоняет COMMIT.
+      await api.db.query(`CREATE TABLE test_author_reference (
+        author_id uuid REFERENCES "author" ("id") DEFERRABLE INITIALLY DEFERRED
+      )`);
+      try {
+        await api.db.query('INSERT INTO test_author_reference VALUES ($1)', [
+          id,
+        ]);
+        const saved = await editAuthor(id).send({ photoId }).expect(200);
+        const url = publicPhoto(saved.body);
+
+        await request(api.server)
+          .delete(`/authors/${id}`)
+          .auth(actors.admin.token, { type: 'bearer' })
+          .expect(500, {
+            status: 500,
+            message: 'Internal server error',
+            violations: {},
+          });
+        await readAuthor(id).expect(200, saved.body);
+        await request(api.server).get(url).expect(200, PNG_IMAGE);
+      } finally {
+        await api.db.query('DROP TABLE test_author_reference');
+        await editAuthor(id).send({ photoId: null });
+        await saveAuthors(rolledBackDelete);
+      }
+    });
+
     it('закрывает публичный доступ к фотографии после удаления автора', async () => {
       const photoId = await uploadPhoto();
       const path = await photoPath(photoId);

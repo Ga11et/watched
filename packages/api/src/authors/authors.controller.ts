@@ -37,6 +37,7 @@ import type { Request } from 'express';
 import type { AuthUser } from '../auth/auth.types';
 import { ApiErrorDto } from '../common/dto/response/api-error.dto';
 import { CreateAuthorAction } from './actions/create-author.action';
+import { DeleteAuthorAction } from './actions/delete-author.action';
 import { UpdateAuthorAction } from './actions/update-author.action';
 import { canManageAuthors } from './authors.policy';
 import { AuthorsService } from './authors.service';
@@ -85,9 +86,10 @@ export class AuthorsController {
     private readonly authorsService: AuthorsService,
     private readonly createAuthor: CreateAuthorAction,
     private readonly updateAuthor: UpdateAuthorAction,
+    private readonly deleteAuthor: DeleteAuthorAction,
   ) {}
 
-  private authorResponse(result: AuthorWriteResult): AuthorDto {
+  private actionDetails<T>(result: AuthorWriteResult<T>): T {
     if (result.status !== 'error') return result.details;
     switch (result.details.code) {
       case 'author_not_found':
@@ -164,7 +166,7 @@ export class AuthorsController {
     @Body() dto: CreateAuthorDto,
   ): Promise<AuthorDto> {
     const result = await this.createAuthor.execute(request.user.id, dto);
-    return this.authorResponse(result);
+    return this.actionDetails(result);
   }
 
   @Patch(':id')
@@ -201,7 +203,7 @@ export class AuthorsController {
       { ownerId: request.user.id, authorId: id },
       dto,
     );
-    return this.authorResponse(result);
+    return this.actionDetails(result);
   }
 
   @Delete(':id')
@@ -217,7 +219,8 @@ export class AuthorsController {
     description: 'Требуются права администратора',
   })
   @ApiNotFoundResponse({ type: ApiErrorDto, description: 'Автор не найден' })
-  remove(@Param() { id }: AuthorIdParamsDto): Promise<void> {
-    return this.authorsService.remove(id);
+  async remove(@Param() { id }: AuthorIdParamsDto): Promise<void> {
+    const result = await this.deleteAuthor.execute(id);
+    this.actionDetails(result);
   }
 }

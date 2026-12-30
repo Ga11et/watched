@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { copyFile, mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { DataSource, type EntityManager } from 'typeorm';
+import type { EntityManager } from 'typeorm';
 import { isUuid } from '../common/utils/uuid.util';
 import type { UploadedFile } from '../files/files.types';
 import { AuthorsRepository } from './authors.repository';
@@ -25,10 +25,7 @@ const extensions = new Map([
 export class AuthorsService {
   private readonly logger = new Logger(AuthorsService.name);
 
-  constructor(
-    private readonly authors: AuthorsRepository,
-    private readonly db: DataSource,
-  ) {}
+  constructor(private readonly authors: AuthorsRepository) {}
 
   toAuthorDto(author: Author): AuthorDto {
     return {
@@ -68,15 +65,8 @@ export class AuthorsService {
     return this.toAuthorDto(await this.authors.save(author, manager));
   }
 
-  async remove(id: string): Promise<void> {
-    const photo = await this.db.transaction(async (manager) => {
-      const author = await this.findByForUpdate(id, manager);
-      if (!author) throw new NotFoundException(`Автор с ID ${id} не найден`);
-
-      await this.authors.remove(author.id, manager);
-      return author.photo;
-    });
-    await this.removeUnusedPhoto(photo);
+  remove(id: string, manager: EntityManager): Promise<void> {
+    return this.authors.remove(id, manager);
   }
 
   async savePhoto({ path, contentType }: UploadedFile): Promise<string | null> {
