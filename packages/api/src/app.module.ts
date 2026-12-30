@@ -89,6 +89,9 @@ export class AppModule implements NestModule {
         { path: 'publishers/:id', method: RequestMethod.DELETE },
         { path: 'developers', method: RequestMethod.GET },
         { path: 'developers/(.*)', method: RequestMethod.GET },
+        { path: 'developers', method: RequestMethod.POST },
+        { path: 'developers/:id', method: RequestMethod.PATCH },
+        { path: 'developers/:id', method: RequestMethod.DELETE },
         { path: 'user-books', method: RequestMethod.ALL },
         { path: 'user-books/(.*)', method: RequestMethod.ALL },
         { path: 'user-movies', method: RequestMethod.GET },
@@ -124,9 +127,6 @@ export class AppModule implements NestModule {
         { path: 'games', method: RequestMethod.POST },
         { path: 'games/:id', method: RequestMethod.PUT },
         { path: 'games/:id', method: RequestMethod.DELETE },
-        { path: 'developers', method: RequestMethod.POST },
-        { path: 'developers/:id', method: RequestMethod.PUT },
-        { path: 'developers/:id', method: RequestMethod.DELETE },
       );
   }
 }

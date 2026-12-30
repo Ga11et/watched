@@ -1,196 +1,109 @@
-import {
-  Injectable,
-  NotFoundException,
-  UnprocessableEntityException,
-} from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import * as fs from 'fs';
-import * as path from 'path';
-import { Developer } from './entities/developer.entity';
-import { CreateDeveloperDto } from './dto/create-developer.dto';
-import { UpdateDeveloperDto } from './dto/update-developer.dto';
-import { Game } from '../games/entities/game.entity';
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
+import { copyFile, mkdir, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { EntityManager } from 'typeorm';
 import { isUuid } from '../common/utils/uuid.util';
+import type { UploadedFile } from '../files/files.types';
+import { toDeveloperGameDto } from '../games/games.mapper';
+import { DevelopersRepository } from './developers.repository';
+import type { ListDevelopersQueryDto } from './dto/query/list-developers-query.dto';
+import type { DeveloperDetailsDto } from './dto/response/developer-details.dto';
+import type { DeveloperDto } from './dto/response/developer.dto';
+import type { DeveloperStatsDto } from './dto/response/developer-stats.dto';
+import type { Developer } from './entities/developer.entity';
+
+// В публичное имя попадают только расширения растровых изображений.
+const extensions = new Map([
+  ['image/jpeg', '.jpg'],
+  ['image/png', '.png'],
+  ['image/gif', '.gif'],
+  ['image/webp', '.webp'],
+  ['image/avif', '.avif'],
+]);
 
 @Injectable()
 export class DevelopersService {
-  private readonly uploadPath = path.join(
-    process.cwd(),
-    'uploads',
-    'developers',
-  );
+  constructor(private readonly developers: DevelopersRepository) {}
 
-  constructor(
-    @InjectRepository(Developer)
-    private developersRepository: Repository<Developer>,
-    @InjectRepository(Game)
-    private gamesRepository: Repository<Game>,
-  ) {
-    if (!fs.existsSync(this.uploadPath)) {
-      fs.mkdirSync(this.uploadPath, { recursive: true });
-    }
+  private toDeveloperDto(developer: Developer): DeveloperDto {
+    return {
+      id: developer.id,
+      fullName: developer.fullName,
+      photo: developer.photo,
+      comment: developer.comment,
+      createdAt: developer.createdAt.toISOString(),
+      updatedAt: developer.updatedAt.toISOString(),
+    };
   }
 
-  async create(
-    createDeveloperDto: CreateDeveloperDto,
-    photo?: Express.Multer.File,
-  ): Promise<Developer> {
-    if (!createDeveloperDto.fullName?.trim()) {
-      throw new UnprocessableEntityException({
-        message: 'Произошла ошибка при создании разработчика',
-        violations: { fullName: 'Название разработчика обязательно' },
-      });
-    }
-
-    let photoPath: string | null = null;
-
-    if (photo) {
-      const fileName = `${Date.now()}-${photo.originalname}`;
-      const filePath = path.join(this.uploadPath, fileName);
-      fs.writeFileSync(filePath, photo.buffer);
-      photoPath = `/uploads/developers/${fileName}`;
-    }
-
-    const developer = this.developersRepository.create({
-      ...createDeveloperDto,
-      photo: photoPath,
-    });
-
-    return this.developersRepository.save(developer);
+  async findAll(query: ListDevelopersQueryDto): Promise<DeveloperDto[]> {
+    const developers = await this.developers.findAll(query);
+    return developers.map((developer) => this.toDeveloperDto(developer));
   }
 
-  async findAll(
-    sortBy?: string,
-    sortOrder?: 'ASC' | 'DESC',
-    limit?: string,
-  ): Promise<Developer[]> {
-    const queryBuilder =
-      this.developersRepository.createQueryBuilder('developer');
-
-    if (sortBy) {
-      const validSortFields = ['fullName', 'createdAt'];
-      if (validSortFields.includes(sortBy)) {
-        queryBuilder.orderBy(`developer.${sortBy}`, sortOrder || 'ASC');
-      }
-    } else {
-      queryBuilder.orderBy('developer.fullName', 'ASC');
-    }
-
-    if (limit) {
-      const limitNum = parseInt(limit, 10);
-      if (!isNaN(limitNum) && limitNum > 0) {
-        queryBuilder.limit(limitNum);
-      }
-    }
-
-    return queryBuilder.getMany();
+  async getStats(): Promise<DeveloperStatsDto> {
+    return { total: await this.developers.count() };
   }
 
-  async findOne(id: string): Promise<Developer> {
-    if (!isUuid(id)) {
-      throw new NotFoundException(`Разработчик с ID ${id} не найден`);
-    }
-
-    const developer = await this.developersRepository.findOne({
-      where: { id },
-      relations: {
-        games: true,
-      },
-    });
-
+  async findOne(
+    id: string,
+    manager?: EntityManager,
+  ): Promise<DeveloperDetailsDto> {
+    const developer = isUuid(id)
+      ? await this.developers.findById(id, manager)
+      : null;
     if (!developer) {
       throw new NotFoundException(`Разработчик с ID ${id} не найден`);
     }
+    if (!developer.games) throw new Error('Игры разработчика не загружены');
 
-    return developer;
-  }
-
-  async update(
-    id: string,
-    updateDeveloperDto: UpdateDeveloperDto,
-    photo?: Express.Multer.File,
-  ): Promise<Developer> {
-    if (
-      updateDeveloperDto.fullName !== undefined &&
-      !updateDeveloperDto.fullName?.trim()
-    ) {
-      throw new UnprocessableEntityException({
-        message: 'Произошла ошибка при обновлении разработчика',
-        violations: { fullName: 'Название разработчика не может быть пустым' },
-      });
-    }
-
-    const developer = await this.findOne(id);
-
-    if (developer.photo && (updateDeveloperDto.removePhoto || photo)) {
-      const oldPhotoPath = path.join(process.cwd(), developer.photo);
-      if (fs.existsSync(oldPhotoPath)) {
-        fs.unlinkSync(oldPhotoPath);
-      }
-      developer.photo = null;
-    }
-
-    if (photo) {
-      const fileName = `${Date.now()}-${photo.originalname}`;
-      const filePath = path.join(this.uploadPath, fileName);
-      fs.writeFileSync(filePath, photo.buffer);
-      developer.photo = `/uploads/developers/${fileName}`;
-    }
-
-    const updatedDeveloper = {
-      ...developer,
-      ...updateDeveloperDto,
-      photo: developer.photo,
-      updatedAt: new Date(),
+    return {
+      ...this.toDeveloperDto(developer),
+      games: developer.games.map(toDeveloperGameDto),
     };
-
-    return this.developersRepository.save(updatedDeveloper);
   }
 
-  async remove(id: string): Promise<void> {
-    const developer = await this.findOne(id);
+  async findByIdForUpdate(
+    id: string,
+    manager: EntityManager,
+  ): Promise<Developer | null> {
+    if (!isUuid(id)) return null;
+    return this.developers.findByIdForUpdate(id, manager);
+  }
 
-    if (developer.photo) {
-      const photoPath = path.join(process.cwd(), developer.photo);
-      if (fs.existsSync(photoPath)) {
-        fs.unlinkSync(photoPath);
-      }
+  async save(
+    developer: Developer,
+    manager: EntityManager,
+  ): Promise<DeveloperDetailsDto> {
+    const saved = await this.developers.save(developer, manager);
+    return this.findOne(saved.id, manager);
+  }
+
+  remove(id: string, manager: EntityManager): Promise<void> {
+    return this.developers.remove(id, manager);
+  }
+
+  async savePhoto({ path, contentType }: UploadedFile): Promise<string> {
+    const name = randomUUID() + (extensions.get(contentType) ?? '.bin');
+    const folder = join('uploads', 'developers');
+    await mkdir(folder, { recursive: true });
+    await copyFile(path, join(folder, name), constants.COPYFILE_EXCL);
+    return `/uploads/developers/${name}`;
+  }
+
+  async removePhoto(photo: string): Promise<void> {
+    if (!photo) {
+      throw new TypeError('Не указан путь к удаляемому логотипу разработчика.');
     }
 
-    const gamesWithDeveloper = await this.gamesRepository
-      .createQueryBuilder('game')
-      .leftJoinAndSelect('game.developers', 'developer')
-      .where('developer.id = :developerId', { developerId: id })
-      .getMany();
-
-    for (const game of gamesWithDeveloper) {
-      game.developers = game.developers.filter(
-        (linkedDeveloper) => linkedDeveloper.id !== id,
+    const name = /^\/uploads\/developers\/([^/\\]+)$/.exec(photo)?.[1];
+    if (!name || name === '.' || name === '..') {
+      throw new Error(
+        `Недопустимый путь к логотипу разработчика ${JSON.stringify(photo)}. Ожидается путь вида /uploads/developers/<имя файла>.`,
       );
     }
-
-    if (gamesWithDeveloper.length > 0) {
-      await this.gamesRepository.save(gamesWithDeveloper);
-    }
-
-    await this.developersRepository.delete(id);
-  }
-
-  async getStats(): Promise<{ total: number }> {
-    const total = await this.developersRepository.count();
-
-    return { total };
-  }
-
-  async searchByName(query: string): Promise<Developer[]> {
-    return this.developersRepository
-      .createQueryBuilder('developer')
-      .where('LOWER(developer.fullName) LIKE LOWER(:query)', {
-        query: `%${query}%`,
-      })
-      .orderBy('developer.fullName', 'ASC')
-      .limit(10)
-      .getMany();
+    await rm(join('uploads', 'developers', name), { force: true });
   }
 }
