@@ -1,13 +1,23 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { DirectorsService } from './directors.service';
+import { FilesModule } from '../files/files.module';
+import { CreateDirectorAction } from './actions/create-director.action';
+import { DeleteDirectorAction } from './actions/delete-director.action';
+import { UpdateDirectorAction } from './actions/update-director.action';
 import { DirectorsController } from './directors.controller';
+import { DirectorsRepository } from './directors.repository';
+import { DirectorsService } from './directors.service';
 import { Director } from './entities/director.entity';
-import { Movie } from '../movies/entities/movie.entity';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Director, Movie])],
+  imports: [TypeOrmModule.forFeature([Director]), FilesModule],
   controllers: [DirectorsController],
-  providers: [DirectorsService],
+  providers: [
+    DirectorsRepository,
+    DirectorsService,
+    CreateDirectorAction,
+    UpdateDirectorAction,
+    DeleteDirectorAction,
+  ],
 })
 export class DirectorsModule {}
