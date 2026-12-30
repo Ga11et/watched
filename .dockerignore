@@ -6,6 +6,7 @@
 **/.output
 **/.env*
 **/uploads
+packages/api/private-uploads
 backups
 **/pgdata
 **/postgres-data

@@ -32,6 +32,7 @@ export function configureHttp(app: INestApplication): void {
     .addTag('series')
     .addTag('games')
     .addTag('authors')
+    .addTag('files')
     .addTag('directors')
     .addTag('publishers')
     .addTag('developers')

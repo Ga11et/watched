@@ -41,6 +41,7 @@ services:
       - ./packages/api/tsconfig.json:/workspace/packages/api/tsconfig.json:ro
     tmpfs:
       - /workspace/packages/api/uploads
+      - /workspace/packages/api/private-uploads
     depends_on:
       db:
         condition: service_healthy

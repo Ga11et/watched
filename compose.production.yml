@@ -24,6 +24,7 @@ services:
       - '127.0.0.1:33010:33010'
     volumes:
       - ./packages/api/uploads:/app/packages/api/uploads
+      - ./packages/api/private-uploads:/app/packages/api/private-uploads
     healthcheck:
       test: >-
         node -e "fetch('http://127.0.0.1:' + process.env.PORT)
