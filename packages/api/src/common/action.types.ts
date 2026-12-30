@@ -1,7 +1,7 @@
 export type ActionResult<
   SuccessDetails = readonly [],
-  ErrorDetails = readonly [],
-  SkipDetails = readonly [],
+  ErrorDetails = SuccessDetails,
+  SkipDetails = ErrorDetails,
 > =
   | {
       readonly status: 'success';

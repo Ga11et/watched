@@ -3,7 +3,7 @@ import { DataSource } from 'typeorm';
 import { FilesService } from '../../files/files.service';
 import type { UploadedFile } from '../../files/files.types';
 import { AuthorsService, isMissingPhotoFile } from '../authors.service';
-import type { AuthorWriteResult } from '../authors.types';
+import type { CreateAuthorResult } from '../authors.types';
 import type { CreateAuthorDto } from '../dto/body/create-author.dto';
 import { Author } from '../entities/author.entity';
 
@@ -20,17 +20,17 @@ export class CreateAuthorAction {
   async execute(
     ownerId: string,
     dto: CreateAuthorDto,
-  ): Promise<AuthorWriteResult> {
-    const photoUnavailable: AuthorWriteResult = {
+  ): Promise<CreateAuthorResult> {
+    const photoUnavailable: CreateAuthorResult = {
       status: 'error',
       details: { code: 'photo_unavailable' },
       message: 'Фотография недоступна',
     };
     let upload: UploadedFile | null = null;
     let newPhoto: string | null = null;
-    let result: AuthorWriteResult;
+    let result: CreateAuthorResult;
     try {
-      result = await this.db.transaction<AuthorWriteResult>(async (manager) => {
+      result = await this.db.transaction(async (manager) => {
         const author = new Author();
         author.fullName = dto.fullName;
         author.comment = dto.comment ?? null;

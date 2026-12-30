@@ -3,7 +3,7 @@ import { DataSource } from 'typeorm';
 import { FilesService } from '../../files/files.service';
 import type { UploadedFile } from '../../files/files.types';
 import { AuthorsService, isMissingPhotoFile } from '../authors.service';
-import type { AuthorWriteResult } from '../authors.types';
+import type { UpdateAuthorResult } from '../authors.types';
 import type { UpdateAuthorDto } from '../dto/body/update-author.dto';
 
 @Injectable()
@@ -19,8 +19,8 @@ export class UpdateAuthorAction {
   async execute(
     ids: { readonly ownerId: string; readonly authorId: string },
     dto: UpdateAuthorDto,
-  ): Promise<AuthorWriteResult> {
-    const photoUnavailable: AuthorWriteResult = {
+  ): Promise<UpdateAuthorResult> {
+    const photoUnavailable: UpdateAuthorResult = {
       status: 'error',
       details: { code: 'photo_unavailable' },
       message: 'Фотография недоступна',
@@ -28,9 +28,9 @@ export class UpdateAuthorAction {
     let upload: UploadedFile | null = null;
     let newPhoto: string | null = null;
     let previousPhoto: string | null = null;
-    let result: AuthorWriteResult;
+    let result: UpdateAuthorResult;
     try {
-      result = await this.db.transaction<AuthorWriteResult>(async (manager) => {
+      result = await this.db.transaction(async (manager) => {
         const author = await this.authors.findByIdForUpdate(
           ids.authorId,
           manager,
