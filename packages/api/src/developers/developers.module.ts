@@ -1,14 +1,23 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { Developer } from './entities/developer.entity';
-import { DevelopersService } from './developers.service';
+import { FilesModule } from '../files/files.module';
+import { CreateDeveloperAction } from './actions/create-developer.action';
+import { DeleteDeveloperAction } from './actions/delete-developer.action';
+import { UpdateDeveloperAction } from './actions/update-developer.action';
 import { DevelopersController } from './developers.controller';
-import { Game } from '../games/entities/game.entity';
+import { DevelopersRepository } from './developers.repository';
+import { DevelopersService } from './developers.service';
+import { Developer } from './entities/developer.entity';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Developer, Game])],
+  imports: [TypeOrmModule.forFeature([Developer]), FilesModule],
   controllers: [DevelopersController],
-  providers: [DevelopersService],
-  exports: [DevelopersService],
+  providers: [
+    DevelopersRepository,
+    DevelopersService,
+    CreateDeveloperAction,
+    UpdateDeveloperAction,
+    DeleteDeveloperAction,
+  ],
 })
 export class DevelopersModule {}

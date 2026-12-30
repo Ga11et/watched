@@ -1,214 +1,218 @@
 import {
-  Controller,
-  Get,
-  Post,
   Body,
-  Param,
-  Put,
+  Controller,
   Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  InternalServerErrorException,
+  NotFoundException,
+  Param,
+  Patch,
+  Post,
   Query,
-  UseInterceptors,
-  UploadedFile,
+  Req,
+  UnprocessableEntityException,
+  UseGuards,
 } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
 import {
-  ApiTags,
+  ApiBadRequestResponse,
+  ApiBearerAuth,
+  ApiCreatedResponse,
+  ApiForbiddenResponse,
+  ApiInternalServerErrorResponse,
+  ApiNoContentResponse,
+  ApiNotFoundResponse,
+  ApiOkResponse,
   ApiOperation,
-  ApiResponse,
-  ApiParam,
-  ApiBody,
-  ApiConsumes,
-  ApiQuery,
+  ApiTags,
+  ApiUnauthorizedResponse,
+  ApiUnprocessableEntityResponse,
+  ApiUnsupportedMediaTypeResponse,
 } from '@nestjs/swagger';
+import type { RequestWithUser } from '../auth/auth.types';
+import { ApiErrorDto } from '../common/dto/response/api-error.dto';
+import { CreateDeveloperAction } from './actions/create-developer.action';
+import { DeleteDeveloperAction } from './actions/delete-developer.action';
+import { UpdateDeveloperAction } from './actions/update-developer.action';
+import { adminOnlyGuard, jsonOnlyGuard } from './developers.guards';
 import { DevelopersService } from './developers.service';
-import { Developer } from './entities/developer.entity';
-import { CreateDeveloperDto } from './dto/create-developer.dto';
-import { UpdateDeveloperDto } from './dto/update-developer.dto';
+import { CreateDeveloperDto } from './dto/body/create-developer.dto';
+import { UpdateDeveloperDto } from './dto/body/update-developer.dto';
+import { DeveloperIdParamsDto } from './dto/params/developer-id-params.dto';
+import { ListDevelopersQueryDto } from './dto/query/list-developers-query.dto';
+import { DeveloperDetailsDto } from './dto/response/developer-details.dto';
+import { DeveloperDto } from './dto/response/developer.dto';
+import { DeveloperStatsDto } from './dto/response/developer-stats.dto';
 
 @ApiTags('developers')
+@ApiBearerAuth()
+@ApiUnauthorizedResponse({
+  type: ApiErrorDto,
+  description: 'Требуется активная сессия',
+})
+@ApiInternalServerErrorResponse({
+  type: ApiErrorDto,
+  description: 'Ошибка сервера',
+})
 @Controller('developers')
 export class DevelopersController {
-  constructor(private readonly developersService: DevelopersService) {}
+  constructor(
+    private readonly developersService: DevelopersService,
+    private readonly createDeveloper: CreateDeveloperAction,
+    private readonly updateDeveloper: UpdateDeveloperAction,
+    private readonly deleteDeveloper: DeleteDeveloperAction,
+  ) {}
 
-  @Post()
-  @UseInterceptors(FileInterceptor('photo'))
-  @ApiConsumes('multipart/form-data')
+  @Get()
   @ApiOperation({
-    summary: 'Создать нового разработчика',
-    description:
-      'Создает разработчика в справочнике с возможностью загрузки логотипа',
+    summary: 'Получить список разработчиков или найти по названию',
+    description: 'Доступно GUEST, USER и ADMIN.',
   })
-  @ApiResponse({
-    status: 201,
-    description: 'Разработчик создан',
-    type: Developer,
+  @ApiOkResponse({ type: [DeveloperDto] })
+  @ApiUnprocessableEntityResponse({
+    type: ApiErrorDto,
+    description: 'Недопустимые параметры запроса',
   })
-  @ApiResponse({
-    status: 422,
-    description: 'Ошибка валидации данных разработчика',
-  })
-  @ApiBody({ type: CreateDeveloperDto })
-  create(
-    @Body() createDeveloperDto: CreateDeveloperDto,
-    @UploadedFile() photo?: Express.Multer.File,
-  ): Promise<Developer> {
-    return this.developersService.create(createDeveloperDto, photo);
+  findAll(@Query() query: ListDevelopersQueryDto): Promise<DeveloperDto[]> {
+    return this.developersService.findAll(query);
   }
 
   @Get('stats')
   @ApiOperation({
     summary: 'Получить статистику разработчиков',
-    description: 'Возвращает общую статистику по разработчикам',
+    description: 'Доступно GUEST, USER и ADMIN.',
   })
-  @ApiResponse({
-    status: 200,
-    description: 'Статистика разработчиков',
-    schema: {
-      type: 'object',
-      properties: {
-        total: {
-          type: 'number',
-          description: 'Общее количество разработчиков',
-        },
-      },
-    },
-  })
-  getStats(): Promise<{ total: number }> {
+  @ApiOkResponse({ type: DeveloperStatsDto })
+  getStats(): Promise<DeveloperStatsDto> {
     return this.developersService.getStats();
-  }
-
-  @Get('search')
-  @ApiOperation({
-    summary: 'Поиск разработчиков по имени',
-    description: 'Ищет разработчиков по названию',
-  })
-  @ApiResponse({
-    status: 200,
-    description: 'Результаты поиска',
-    type: [Developer],
-  })
-  @ApiQuery({
-    name: 'q',
-    description: 'Поисковый запрос',
-    required: true,
-  })
-  searchByName(@Query('q') query: string): Promise<Developer[]> {
-    return this.developersService.searchByName(query);
-  }
-
-  @Get()
-  @ApiOperation({
-    summary: 'Получить список всех разработчиков',
-    description:
-      'Возвращает всех разработчиков из справочника с возможностью сортировки',
-  })
-  @ApiResponse({
-    status: 200,
-    description: 'Список разработчиков',
-    type: [Developer],
-  })
-  @ApiQuery({
-    name: 'sortBy',
-    description: 'Поле сортировки',
-    required: false,
-    enum: ['fullName', 'createdAt'],
-  })
-  @ApiQuery({
-    name: 'sortOrder',
-    description: 'Порядок сортировки',
-    required: false,
-    enum: ['ASC', 'DESC'],
-  })
-  @ApiQuery({
-    name: 'limit',
-    description: 'Ограничение количества результатов',
-    required: false,
-    type: Number,
-  })
-  findAll(
-    @Query('sortBy') sortBy?: string,
-    @Query('sortOrder') sortOrder?: 'ASC' | 'DESC',
-    @Query('limit') limit?: string,
-  ): Promise<Developer[]> {
-    return this.developersService.findAll(sortBy, sortOrder, limit);
   }
 
   @Get(':id')
   @ApiOperation({
-    summary: 'Получить разработчика по ID',
-    description:
-      'Возвращает конкретного разработчика из справочника вместе со связанными играми',
+    summary: 'Получить разработчика и его игры по ID',
+    description: 'Доступно GUEST, USER и ADMIN.',
   })
-  @ApiParam({
-    name: 'id',
-    description: 'ID разработчика',
-    example: '550e8400-e29b-41d4-a716-446655440001',
-  })
-  @ApiResponse({
-    status: 200,
-    description: 'Информация о разработчике со списком связанных игр',
-    type: Developer,
-  })
-  @ApiResponse({
-    status: 404,
+  @ApiOkResponse({ type: DeveloperDetailsDto })
+  @ApiNotFoundResponse({
+    type: ApiErrorDto,
     description: 'Разработчик не найден',
   })
-  async findOne(@Param('id') id: string): Promise<Developer> {
+  findOne(@Param() { id }: DeveloperIdParamsDto): Promise<DeveloperDetailsDto> {
     return this.developersService.findOne(id);
   }
 
-  @Put(':id')
-  @UseInterceptors(FileInterceptor('photo'))
-  @ApiConsumes('multipart/form-data')
+  @Post()
+  @UseGuards(adminOnlyGuard, jsonOnlyGuard)
+  @ApiOperation({
+    summary: 'Создать разработчика',
+    description: 'ADMIN может указать ID собственной загрузки из POST /files.',
+  })
+  @ApiCreatedResponse({ type: DeveloperDetailsDto })
+  @ApiBadRequestResponse({
+    type: ApiErrorDto,
+    description: 'Некорректное тело запроса',
+  })
+  @ApiForbiddenResponse({
+    type: ApiErrorDto,
+    description: 'Требуются права администратора',
+  })
+  @ApiUnsupportedMediaTypeResponse({
+    type: ApiErrorDto,
+    description: 'Ожидается application/json',
+  })
+  @ApiUnprocessableEntityResponse({
+    type: ApiErrorDto,
+    description: 'Недопустимые поля разработчика, включая photoId',
+  })
+  async create(
+    @Req() request: RequestWithUser,
+    @Body() dto: CreateDeveloperDto,
+  ): Promise<DeveloperDetailsDto> {
+    const result = await this.createDeveloper.execute(request.user.id, dto);
+    if (result.status !== 'error') return result.details;
+
+    if (result.details.code === 'photo_unavailable') {
+      throw new UnprocessableEntityException({
+        violations: { photoId: result.message },
+      });
+    }
+    throw new InternalServerErrorException('Internal server error');
+  }
+
+  @Patch(':id')
+  @UseGuards(adminOnlyGuard, jsonOnlyGuard)
   @ApiOperation({
     summary: 'Обновить разработчика',
     description:
-      'Обновляет разработчика в справочнике с возможностью замены логотипа',
+      'ADMIN может обновить отдельные поля. Пропущенные поля сохраняются. Значение null очищает comment или снимает логотип по photoId. Для замены логотипа передайте ID собственной загрузки из POST /files. Каждый успешный PATCH обновляет updatedAt, в том числе при передаче прежних значений или пустого объекта {}.',
   })
-  @ApiParam({
-    name: 'id',
-    description: 'ID разработчика',
+  @ApiOkResponse({ type: DeveloperDetailsDto })
+  @ApiBadRequestResponse({
+    type: ApiErrorDto,
+    description: 'Некорректное тело запроса',
   })
-  @ApiResponse({
-    status: 200,
-    description: 'Разработчик обновлен',
-    type: Developer,
+  @ApiForbiddenResponse({
+    type: ApiErrorDto,
+    description: 'Требуются права администратора',
   })
-  @ApiResponse({
-    status: 404,
+  @ApiNotFoundResponse({
+    type: ApiErrorDto,
     description: 'Разработчик не найден',
   })
-  @ApiResponse({
-    status: 422,
-    description: 'Ошибка валидации данных разработчика',
+  @ApiUnsupportedMediaTypeResponse({
+    type: ApiErrorDto,
+    description: 'Ожидается application/json',
   })
-  @ApiBody({ type: UpdateDeveloperDto })
-  update(
-    @Param('id') id: string,
-    @Body() updateDeveloperDto: UpdateDeveloperDto,
-    @UploadedFile() photo?: Express.Multer.File,
-  ): Promise<Developer> {
-    return this.developersService.update(id, updateDeveloperDto, photo);
+  @ApiUnprocessableEntityResponse({
+    type: ApiErrorDto,
+    description: 'Недопустимые поля разработчика, включая photoId',
+  })
+  async update(
+    @Req() request: RequestWithUser,
+    @Param() { id }: DeveloperIdParamsDto,
+    @Body() dto: UpdateDeveloperDto,
+  ): Promise<DeveloperDetailsDto> {
+    const result = await this.updateDeveloper.execute(
+      { ownerId: request.user.id, developerId: id },
+      dto,
+    );
+    if (result.status !== 'error') return result.details;
+
+    if (result.details.code === 'developer_not_found') {
+      throw new NotFoundException(result.message);
+    }
+    if (result.details.code === 'photo_unavailable') {
+      throw new UnprocessableEntityException({
+        violations: { photoId: result.message },
+      });
+    }
+    throw new InternalServerErrorException('Internal server error');
   }
 
   @Delete(':id')
+  @UseGuards(adminOnlyGuard)
+  @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
     summary: 'Удалить разработчика',
-    description: 'Удаляет разработчика из справочника',
+    description: 'Только ADMIN. Связанные игры сохраняются.',
   })
-  @ApiParam({
-    name: 'id',
-    description: 'ID разработчика',
+  @ApiNoContentResponse({ description: 'Разработчик удалён' })
+  @ApiForbiddenResponse({
+    type: ApiErrorDto,
+    description: 'Требуются права администратора',
   })
-  @ApiResponse({
-    status: 200,
-    description: 'Разработчик удален',
-  })
-  @ApiResponse({
-    status: 404,
+  @ApiNotFoundResponse({
+    type: ApiErrorDto,
     description: 'Разработчик не найден',
   })
-  async remove(@Param('id') id: string): Promise<void> {
-    return this.developersService.remove(id);
+  async remove(@Param() { id }: DeveloperIdParamsDto): Promise<void> {
+    const result = await this.deleteDeveloper.execute(id);
+    if (result.status === 'error') {
+      if (result.details.code === 'developer_not_found') {
+        throw new NotFoundException(result.message);
+      }
+      throw new InternalServerErrorException('Internal server error');
+    }
   }
 }
