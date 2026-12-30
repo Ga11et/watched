@@ -94,8 +94,15 @@ export class AuthorsService {
   }
 
   async removePhoto(photo: string | null): Promise<void> {
-    if (!photo || !/^\/uploads\/authors\/[^/\\]+$/.test(photo)) return;
-    await rm(join(process.cwd(), photo), { force: true });
+    if (photo === null) return;
+
+    const name = /^\/uploads\/authors\/([^/\\]+)$/.exec(photo)?.[1];
+    if (!name || name === '.' || name === '..') {
+      throw new Error(
+        `Недопустимый путь к фотографии автора ${JSON.stringify(photo)}. Ожидается путь вида /uploads/authors/<имя файла>.`,
+      );
+    }
+    await rm(join('uploads', 'authors', name), { force: true });
   }
 
   static logPhotoCleanupError(this: void, error: unknown): void {

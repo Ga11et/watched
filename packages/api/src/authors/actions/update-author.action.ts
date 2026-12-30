@@ -102,7 +102,7 @@ export class UpdateAuthorAction {
         .removeFile(upload)
         .catch(AuthorsService.logPhotoCleanupError);
     }
-    if (previousPhoto) {
+    if (previousPhoto !== null) {
       await this.authors
         .removePhoto(previousPhoto)
         .catch(AuthorsService.logPhotoCleanupError);
