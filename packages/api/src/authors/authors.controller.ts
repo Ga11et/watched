@@ -50,7 +50,7 @@ import { AuthorStatsDto } from './dto/response/author-stats.dto';
 
 type AuthorRequest = Request & { user: AuthUser };
 
-const requireWriteAccess: CanActivate = {
+const adminOnlyGuard: CanActivate = {
   canActivate(context) {
     const { user } = context.switchToHttp().getRequest<AuthorRequest>();
     if (!canManageAuthors(user)) {
@@ -60,7 +60,7 @@ const requireWriteAccess: CanActivate = {
   },
 };
 
-const requireJson: CanActivate = {
+const jsonOnlyGuard: CanActivate = {
   canActivate(context) {
     if (!context.switchToHttp().getRequest<Request>().is('application/json')) {
       throw new UnsupportedMediaTypeException('Ожидается application/json');
@@ -124,7 +124,7 @@ export class AuthorsController {
   }
 
   @Post()
-  @UseGuards(requireWriteAccess, requireJson)
+  @UseGuards(adminOnlyGuard, jsonOnlyGuard)
   @ApiOperation({
     summary: 'Создать автора',
     description: 'ADMIN может указать ID собственной загрузки из POST /files.',
@@ -162,7 +162,7 @@ export class AuthorsController {
   }
 
   @Patch(':id')
-  @UseGuards(requireWriteAccess, requireJson)
+  @UseGuards(adminOnlyGuard, jsonOnlyGuard)
   @ApiOperation({
     summary: 'Обновить автора',
     description:
@@ -209,7 +209,7 @@ export class AuthorsController {
   }
 
   @Delete(':id')
-  @UseGuards(requireWriteAccess)
+  @UseGuards(adminOnlyGuard)
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
     summary: 'Удалить автора',
