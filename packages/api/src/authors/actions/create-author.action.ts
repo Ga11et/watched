@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { FilesService } from '../../files/files.service';
 import type { UploadedFile } from '../../files/files.types';
@@ -9,8 +9,6 @@ import { Author } from '../entities/author.entity';
 
 @Injectable()
 export class CreateAuthorAction {
-  private readonly logger = new Logger(CreateAuthorAction.name);
-
   constructor(
     private readonly db: DataSource,
     private readonly authors: AuthorsService,
@@ -51,9 +49,7 @@ export class CreateAuthorAction {
       // После отката временная загрузка доступна для повторной попытки.
       upload = null;
       if (newPhoto) {
-        await this.authors
-          .removePhoto(newPhoto)
-          .catch((cleanupError: unknown) => this.logger.warn(cleanupError));
+        await this.authors.removePhoto(newPhoto).catch(() => undefined);
       }
       return {
         status: 'error',
@@ -62,9 +58,7 @@ export class CreateAuthorAction {
       };
     } finally {
       if (upload) {
-        await this.files
-          .removeFile(upload)
-          .catch((error: unknown) => this.logger.warn(error));
+        await this.files.removeFile(upload).catch(() => undefined);
       }
     }
   }

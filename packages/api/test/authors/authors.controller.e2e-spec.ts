@@ -139,8 +139,14 @@ describe('AuthorsController (e2e)', () => {
   const failedPhotoEdit = author('Margaret Atwood');
   const missingOriginalEdit = author('Kazuo Ishiguro');
   const rolledBackEdit = author('James Baldwin');
+  const legacyPhotoEdit = author('Doris Lessing', {
+    photo: '/uploads/legacy/lessing.png',
+  });
   const photoDelete = author('Kurt Vonnegut');
   const rolledBackDelete = author('Tove Jansson');
+  const legacyPhotoDelete = author('Joseph Conrad', {
+    photo: '/uploads/legacy/conrad.png',
+  });
   const multipartEdit = author('Harper Lee');
   const legacyEdit = author('Louisa May Alcott');
   const deniedEdit = author('Virginia Woolf');
@@ -220,8 +226,10 @@ describe('AuthorsController (e2e)', () => {
     failedPhotoEdit,
     missingOriginalEdit,
     rolledBackEdit,
+    legacyPhotoEdit,
     photoDelete,
     rolledBackDelete,
+    legacyPhotoDelete,
     multipartEdit,
     legacyEdit,
     deniedEdit,
@@ -1189,6 +1197,19 @@ describe('AuthorsController (e2e)', () => {
       }
     });
 
+    it('снимает привязку, даже если прежнее фото нельзя удалить из чужого каталога', async () => {
+      const { id } = legacyPhotoEdit;
+      try {
+        const updated = await editAuthor(id)
+          .send({ photoId: null })
+          .expect(200);
+        expect(updated.body).toHaveProperty('photo', null);
+        await readAuthor(id).expect(200, updated.body);
+      } finally {
+        await saveAuthors(legacyPhotoEdit);
+      }
+    });
+
     it('при недоступной загрузке не изменяет имя или прежнее фото', async () => {
       const { id } = failedPhotoEdit;
       const photoId = await uploadPhoto();
@@ -1319,6 +1340,19 @@ describe('AuthorsController (e2e)', () => {
         await api.db.query('DROP TABLE test_author_reference');
         await editAuthor(id).send({ photoId: null });
         await saveAuthors(rolledBackDelete);
+      }
+    });
+
+    it('удаляет автора, даже если его фото нельзя удалить из чужого каталога', async () => {
+      const { id } = legacyPhotoDelete;
+      try {
+        await request(api.server)
+          .delete(`/authors/${id}`)
+          .auth(actors.admin.token, { type: 'bearer' })
+          .expect(204, '');
+        await readAuthor(id).expect(404, notFound(id));
+      } finally {
+        await saveAuthors(legacyPhotoDelete);
       }
     });
 

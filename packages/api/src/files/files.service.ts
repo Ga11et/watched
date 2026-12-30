@@ -1,8 +1,4 @@
-import {
-  Injectable,
-  Logger,
-  UnprocessableEntityException,
-} from '@nestjs/common';
+import { Injectable, UnprocessableEntityException } from '@nestjs/common';
 import { rm } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { DataSource, type EntityManager } from 'typeorm';
@@ -17,8 +13,6 @@ import type { UploadRef, UploadedFile } from './files.types';
 
 @Injectable()
 export class FilesService {
-  private readonly logger = new Logger(FilesService.name);
-
   constructor(
     private readonly files: FilesRepository,
     private readonly db: DataSource,
@@ -62,14 +56,7 @@ export class FilesService {
 
   async removeFile({ path }: UploadedFile): Promise<void> {
     if (dirname(path) !== PRIVATE_UPLOADS_DIRECTORY) return;
-    try {
-      await rm(path, { force: true });
-    } catch (error: unknown) {
-      this.logger.warn(
-        'Не удалось удалить временный файл после коммита',
-        error,
-      );
-    }
+    await rm(path, { force: true });
   }
 
   async deleteExpired(): Promise<number> {

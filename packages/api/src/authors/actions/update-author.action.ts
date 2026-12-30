@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { FilesService } from '../../files/files.service';
 import type { UploadedFile } from '../../files/files.types';
@@ -8,8 +8,6 @@ import type { UpdateAuthorDto } from '../dto/body/update-author.dto';
 
 @Injectable()
 export class UpdateAuthorAction {
-  private readonly logger = new Logger(UpdateAuthorAction.name);
-
   constructor(
     private readonly db: DataSource,
     private readonly authors: AuthorsService,
@@ -89,9 +87,7 @@ export class UpdateAuthorAction {
       upload = null;
       previousPhoto = null;
       if (newPhoto) {
-        await this.authors
-          .removePhoto(newPhoto)
-          .catch((cleanupError: unknown) => this.logger.warn(cleanupError));
+        await this.authors.removePhoto(newPhoto).catch(() => undefined);
       }
       return {
         status: 'error',
@@ -100,14 +96,10 @@ export class UpdateAuthorAction {
       };
     } finally {
       if (upload) {
-        await this.files
-          .removeFile(upload)
-          .catch((error: unknown) => this.logger.warn(error));
+        await this.files.removeFile(upload).catch(() => undefined);
       }
       if (previousPhoto !== null) {
-        await this.authors
-          .removePhoto(previousPhoto)
-          .catch((error: unknown) => this.logger.warn(error));
+        await this.authors.removePhoto(previousPhoto).catch(() => undefined);
       }
     }
   }
