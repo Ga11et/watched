@@ -69,6 +69,9 @@ export class AppModule implements NestModule {
         { path: 'users/(.*)', method: RequestMethod.ALL },
         { path: 'books', method: RequestMethod.GET },
         { path: 'books/(.*)', method: RequestMethod.GET },
+        { path: 'books', method: RequestMethod.POST },
+        { path: 'books/:id', method: RequestMethod.PATCH },
+        { path: 'books/:id', method: RequestMethod.DELETE },
         { path: 'movies', method: RequestMethod.GET },
         { path: 'movies/(.*)', method: RequestMethod.GET },
         { path: 'series', method: RequestMethod.GET },
@@ -115,9 +118,6 @@ export class AppModule implements NestModule {
     consumer
       .apply(AuthMiddleware, AdminMiddleware)
       .forRoutes(
-        { path: 'books', method: RequestMethod.POST },
-        { path: 'books/:id', method: RequestMethod.PUT },
-        { path: 'books/:id', method: RequestMethod.DELETE },
         { path: 'series', method: RequestMethod.POST },
         { path: 'series/:id', method: RequestMethod.PUT },
         { path: 'series/:id', method: RequestMethod.DELETE },
