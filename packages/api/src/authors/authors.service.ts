@@ -7,12 +7,11 @@ import { DataSource, type EntityManager } from 'typeorm';
 import { isUuid } from '../common/utils/uuid.util';
 import type { UploadedFile } from '../files/files.types';
 import { AuthorsRepository } from './authors.repository';
-import type { CreateAuthorDto } from './dto/body/create-author.dto';
 import type { UpdateAuthorDto } from './dto/body/update-author.dto';
 import type { ListAuthorsQueryDto } from './dto/query/list-authors-query.dto';
 import type { AuthorDto } from './dto/response/author.dto';
 import type { AuthorStatsDto } from './dto/response/author-stats.dto';
-import { Author } from './entities/author.entity';
+import type { Author } from './entities/author.entity';
 
 // В публичное имя попадают только расширения растровых изображений.
 const extensions = new Map([
@@ -56,14 +55,6 @@ export class AuthorsService {
     const author = isUuid(id) ? await this.authors.findById(id) : null;
     if (!author) throw new NotFoundException(`Автор с ID ${id} не найден`);
     return this.toAuthorDto(author);
-  }
-
-  create(dto: CreateAuthorDto): Author {
-    const author = new Author();
-    author.fullName = dto.fullName;
-    author.comment = dto.comment ?? null;
-    author.photo = null;
-    return author;
   }
 
   async prepareUpdate(

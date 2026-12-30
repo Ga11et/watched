@@ -4,6 +4,7 @@ import { FilesService } from '../../files/files.service';
 import { AuthorsService } from '../authors.service';
 import type { AuthorWriteResult } from '../authors.types';
 import type { CreateAuthorDto } from '../dto/body/create-author.dto';
+import { Author } from '../entities/author.entity';
 import {
   AuthorPhotoChange,
   PhotoUnavailableError,
@@ -24,7 +25,11 @@ export class CreateAuthorAction {
     const photo = new AuthorPhotoChange(this.files, this.authors);
     try {
       const saved = await this.db.transaction(async (manager) => {
-        const author = this.authors.create(dto);
+        const author = new Author();
+        author.fullName = dto.fullName;
+        author.comment = dto.comment ?? null;
+        author.photo = null;
+
         if (dto.photoId != null) {
           await photo.apply(author, { ownerId, fileId: dto.photoId }, manager);
         }
