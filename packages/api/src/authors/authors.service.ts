@@ -81,20 +81,17 @@ export class AuthorsService {
       await copyFile(path, join(folder, name), constants.COPYFILE_EXCL);
       return `/uploads/authors/${name}`;
     } catch (error: unknown) {
-      if (
-        error &&
-        typeof error === 'object' &&
-        'code' in error &&
-        error.code === 'ENOENT'
-      ) {
-        throw new PhotoUnavailableError();
-      }
+      const hasCode =
+        typeof error === 'object' && error !== null && 'code' in error;
+      if (hasCode && error.code === 'ENOENT') throw new PhotoUnavailableError();
       throw error;
     }
   }
 
-  async removePhoto(photo: string | null): Promise<void> {
-    if (photo === null) return;
+  async removePhoto(photo: string): Promise<void> {
+    if (!photo) {
+      throw new TypeError('Не указан путь к удаляемой фотографии автора.');
+    }
 
     const name = /^\/uploads\/authors\/([^/\\]+)$/.exec(photo)?.[1];
     if (!name || name === '.' || name === '..') {

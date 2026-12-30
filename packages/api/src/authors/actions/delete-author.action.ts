@@ -28,9 +28,11 @@ export class DeleteAuthorAction {
         };
       }
 
-      await this.authors
-        .removePhoto(deleted.photo)
-        .catch(AuthorsService.logPhotoCleanupError);
+      if (deleted.photo !== null) {
+        await this.authors
+          .removePhoto(deleted.photo)
+          .catch(AuthorsService.logPhotoCleanupError);
+      }
       return { status: 'success', details: [], message: 'Автор удалён' };
     } catch {
       return {
