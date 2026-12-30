@@ -1,6 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 
-export class PublisherGameDto {
+export class GameDto {
   @ApiProperty({ format: 'uuid' })
   id: string;
 

@@ -582,7 +582,7 @@ describe('PublishersController (e2e)', () => {
       },
     );
 
-    it.each(['PublisherDto', 'PublisherDetailsDto', 'GamePublisherDto'])(
+    it.each(['PublisherDto', 'PublisherDetailsDto'])(
       'описывает все поля, допустимость null и формат дат в %s',
       (dto) => {
         const schema = document.components?.schemas?.[dto];
@@ -607,24 +607,25 @@ describe('PublishersController (e2e)', () => {
             updatedAt: { type: 'string', format: 'date-time' },
           },
         });
-        if (dto === 'PublisherDetailsDto') {
-          expect(schema).toHaveProperty(
-            'required',
-            expect.arrayContaining(['games']),
-          );
-          expect(schema).toHaveProperty('properties.games', {
-            type: 'array',
-            items: { $ref: '#/components/schemas/PublisherGameDto' },
-          });
-        } else {
-          expect(schema).not.toHaveProperty('properties.games');
-        }
         expect(schema).not.toHaveProperty('properties.photoId');
       },
     );
 
+    it('требует массив GameDto только в карточке издателя', () => {
+      const schemas = document.components?.schemas;
+      expect(schemas?.PublisherDto).not.toHaveProperty('properties.games');
+      expect(schemas?.PublisherDetailsDto).toHaveProperty(
+        'required',
+        expect.arrayContaining(['games']),
+      );
+      expect(schemas?.PublisherDetailsDto).toHaveProperty('properties.games', {
+        type: 'array',
+        items: { $ref: '#/components/schemas/GameDto' },
+      });
+    });
+
     it('описывает календарную дату, числа и обязательные поля вложенной игры без обратных ссылок', () => {
-      const game = document.components?.schemas?.PublisherGameDto;
+      const game = document.components?.schemas?.GameDto;
       const properties = {
         id: { type: 'string', format: 'uuid' },
         title: { type: 'string' },
@@ -643,12 +644,10 @@ describe('PublishersController (e2e)', () => {
       );
     });
 
-    it('в Games ссылается на краткого издателя без games', () => {
+    it('использует одну схему издателя в списке и во вложенных издателях игры', () => {
       expect(document.components?.schemas?.Game).toHaveProperty(
         'properties.publishers.items',
-        {
-          $ref: '#/components/schemas/GamePublisherDto',
-        },
+        publisherRef,
       );
     });
 

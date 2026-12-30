@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import type { EntityManager } from 'typeorm';
 import { isUuid } from '../common/utils/uuid.util';
 import type { UploadedFile } from '../files/files.types';
+import { toGameDto } from '../games/games.mapper';
 import { PublishersRepository } from './publishers.repository';
 import type { ListPublishersQueryDto } from './dto/query/list-publishers-query.dto';
 import type { PublisherDetailsDto } from './dto/response/publisher-details.dto';
@@ -21,11 +22,6 @@ const extensions = new Map([
   ['image/webp', '.webp'],
   ['image/avif', '.avif'],
 ]);
-
-// Для столбца date TypeORM возвращает строку YYYY-MM-DD, хотя в Game объявлен Date.
-function calendarDate(value: string | Date | null): string | null {
-  return value instanceof Date ? value.toISOString().slice(0, 10) : value;
-}
 
 @Injectable()
 export class PublishersService {
@@ -65,17 +61,7 @@ export class PublishersService {
 
     return {
       ...this.toPublisherDto(publisher),
-      games: publisher.games.map((game) => ({
-        id: game.id,
-        title: game.title,
-        completionDate: calendarDate(game.completionDate),
-        playTimeHours: game.playTimeHours,
-        comment: game.comment,
-        rating: game.rating,
-        cover: game.cover,
-        createdAt: game.createdAt.toISOString(),
-        updatedAt: game.updatedAt.toISOString(),
-      })),
+      games: publisher.games.map(toGameDto),
     };
   }
 
