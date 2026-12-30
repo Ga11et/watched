@@ -6,6 +6,7 @@ import {
   ManyToMany,
 } from 'typeorm';
 import { ApiProperty } from '@nestjs/swagger';
+import { MovieDirectorDto } from '../../directors/dto/response/movie-director.dto';
 import { Director } from '../../directors/entities/director.entity';
 
 @Entity()
@@ -53,7 +54,7 @@ export class Movie {
 
   @ApiProperty({
     description: 'Режиссеры фильма',
-    type: () => [Director],
+    type: () => [MovieDirectorDto],
   })
   @ManyToMany(() => Director, (director: Director) => director.moviesManyToMany)
   @JoinTable({

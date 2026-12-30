@@ -1,185 +1,208 @@
 import {
-  Controller,
-  Get,
-  Post,
   Body,
-  Param,
-  Put,
+  Controller,
   Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  InternalServerErrorException,
+  NotFoundException,
+  Param,
+  Patch,
+  Post,
   Query,
-  UseInterceptors,
-  UploadedFile,
+  Req,
+  UnprocessableEntityException,
+  UseGuards,
 } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
 import {
-  ApiTags,
+  ApiBadRequestResponse,
+  ApiBearerAuth,
+  ApiCreatedResponse,
+  ApiForbiddenResponse,
+  ApiInternalServerErrorResponse,
+  ApiNoContentResponse,
+  ApiNotFoundResponse,
+  ApiOkResponse,
   ApiOperation,
-  ApiResponse,
-  ApiParam,
-  ApiBody,
-  ApiConsumes,
-  ApiQuery,
+  ApiTags,
+  ApiUnauthorizedResponse,
+  ApiUnprocessableEntityResponse,
+  ApiUnsupportedMediaTypeResponse,
 } from '@nestjs/swagger';
+import type { RequestWithUser } from '../auth/auth.types';
+import { ApiErrorDto } from '../common/dto/response/api-error.dto';
+import { CreateDirectorAction } from './actions/create-director.action';
+import { DeleteDirectorAction } from './actions/delete-director.action';
+import { UpdateDirectorAction } from './actions/update-director.action';
+import { adminOnlyGuard, jsonOnlyGuard } from './directors.guards';
 import { DirectorsService } from './directors.service';
-import { Director } from './entities/director.entity';
-import { CreateDirectorDto } from './dto/create-director.dto';
-import { UpdateDirectorDto } from './dto/update-director.dto';
+import { CreateDirectorDto } from './dto/body/create-director.dto';
+import { UpdateDirectorDto } from './dto/body/update-director.dto';
+import { DirectorIdParamsDto } from './dto/params/director-id-params.dto';
+import { ListDirectorsQueryDto } from './dto/query/list-directors-query.dto';
+import { DirectorDto } from './dto/response/director.dto';
+import { DirectorStatsDto } from './dto/response/director-stats.dto';
 
 @ApiTags('directors')
+@ApiBearerAuth()
+@ApiUnauthorizedResponse({
+  type: ApiErrorDto,
+  description: 'Требуется активная сессия',
+})
+@ApiInternalServerErrorResponse({
+  type: ApiErrorDto,
+  description: 'Ошибка сервера',
+})
 @Controller('directors')
 export class DirectorsController {
-  constructor(private readonly directorsService: DirectorsService) {}
+  constructor(
+    private readonly directorsService: DirectorsService,
+    private readonly createDirector: CreateDirectorAction,
+    private readonly updateDirector: UpdateDirectorAction,
+    private readonly deleteDirector: DeleteDirectorAction,
+  ) {}
 
-  @Post()
-  @UseInterceptors(FileInterceptor('photo'))
-  @ApiConsumes('multipart/form-data')
+  @Get()
   @ApiOperation({
-    summary: 'Создать нового режиссера',
-    description:
-      'Создает режиссера в справочнике с возможностью загрузки фотографии',
+    summary: 'Получить список режиссёров или найти по имени',
+    description: 'Доступно GUEST, USER и ADMIN.',
   })
-  @ApiResponse({
-    status: 201,
-    description: 'Режиссер создан',
-    type: Director,
+  @ApiOkResponse({ type: [DirectorDto] })
+  @ApiUnprocessableEntityResponse({
+    type: ApiErrorDto,
+    description: 'Недопустимые параметры запроса',
   })
-  @ApiBody({ type: CreateDirectorDto })
-  create(
-    @Body() createDirectorDto: CreateDirectorDto,
-    @UploadedFile() photo?: Express.Multer.File,
-  ): Promise<Director> {
-    return this.directorsService.create(createDirectorDto, photo);
+  findAll(@Query() query: ListDirectorsQueryDto): Promise<DirectorDto[]> {
+    return this.directorsService.findAll(query);
   }
 
   @Get('stats')
   @ApiOperation({
-    summary: 'Получить статистику режиссеров',
-    description: 'Возвращает общую статистику по режиссерам',
+    summary: 'Получить статистику режиссёров',
+    description: 'Доступно GUEST, USER и ADMIN.',
   })
-  @ApiResponse({
-    status: 200,
-    description: 'Статистика режиссеров',
-    schema: {
-      type: 'object',
-      properties: {
-        total: { type: 'number', description: 'Общее количество режиссеров' },
-      },
-    },
-  })
-  getStats(): Promise<{
-    total: number;
-  }> {
+  @ApiOkResponse({ type: DirectorStatsDto })
+  getStats(): Promise<DirectorStatsDto> {
     return this.directorsService.getStats();
-  }
-
-  @Get()
-  @ApiOperation({
-    summary: 'Получить список всех режиссеров',
-    description:
-      'Возвращает всех режиссеров из справочника с возможностью сортировки',
-  })
-  @ApiResponse({
-    status: 200,
-    description: 'Список режиссеров',
-    type: [Director],
-  })
-  @ApiQuery({
-    name: 'sortBy',
-    description: 'Поле сортировки',
-    required: false,
-    enum: ['fullName', 'createdAt'],
-  })
-  @ApiQuery({
-    name: 'sortOrder',
-    description: 'Порядок сортировки',
-    required: false,
-    enum: ['ASC', 'DESC'],
-  })
-  @ApiQuery({
-    name: 'limit',
-    description: 'Ограничение количества результатов',
-    required: false,
-    type: Number,
-  })
-  findAll(
-    @Query('sortBy') sortBy?: string,
-    @Query('sortOrder') sortOrder?: 'ASC' | 'DESC',
-    @Query('limit') limit?: string,
-  ): Promise<Director[]> {
-    return this.directorsService.findAll(sortBy, sortOrder, limit);
   }
 
   @Get(':id')
   @ApiOperation({
-    summary: 'Получить режиссера по ID',
-    description: 'Возвращает конкретного режиссера из справочника',
+    summary: 'Получить режиссёра по ID',
+    description: 'Доступно GUEST, USER и ADMIN.',
   })
-  @ApiParam({
-    name: 'id',
-    description: 'ID режиссера',
-    example: '550e8400-e29b-41d4-a716-446655440001',
-  })
-  @ApiResponse({
-    status: 200,
-    description: 'Информация о режиссере',
-    type: Director,
-  })
-  @ApiResponse({
-    status: 404,
-    description: 'Режиссер не найден',
-  })
-  async findOne(@Param('id') id: string): Promise<Director> {
+  @ApiOkResponse({ type: DirectorDto })
+  @ApiNotFoundResponse({ type: ApiErrorDto, description: 'Режиссёр не найден' })
+  findOne(@Param() { id }: DirectorIdParamsDto): Promise<DirectorDto> {
     return this.directorsService.findOne(id);
   }
 
-  @Put(':id')
-  @UseInterceptors(FileInterceptor('photo'))
-  @ApiConsumes('multipart/form-data')
+  @Post()
+  @UseGuards(adminOnlyGuard, jsonOnlyGuard)
   @ApiOperation({
-    summary: 'Обновить режиссера',
+    summary: 'Создать режиссёра',
+    description: 'ADMIN может указать ID собственной загрузки из POST /files.',
+  })
+  @ApiCreatedResponse({ type: DirectorDto })
+  @ApiBadRequestResponse({
+    type: ApiErrorDto,
+    description: 'Некорректное тело запроса',
+  })
+  @ApiForbiddenResponse({
+    type: ApiErrorDto,
+    description: 'Требуются права администратора',
+  })
+  @ApiUnsupportedMediaTypeResponse({
+    type: ApiErrorDto,
+    description: 'Ожидается application/json',
+  })
+  @ApiUnprocessableEntityResponse({
+    type: ApiErrorDto,
+    description: 'Недопустимые поля режиссёра, включая photoId',
+  })
+  async create(
+    @Req() request: RequestWithUser,
+    @Body() dto: CreateDirectorDto,
+  ): Promise<DirectorDto> {
+    const result = await this.createDirector.execute(request.user.id, dto);
+    if (result.status !== 'error') return result.details;
+
+    if (result.details.code === 'photo_unavailable') {
+      throw new UnprocessableEntityException({
+        violations: { photoId: result.message },
+      });
+    }
+    throw new InternalServerErrorException('Internal server error');
+  }
+
+  @Patch(':id')
+  @UseGuards(adminOnlyGuard, jsonOnlyGuard)
+  @ApiOperation({
+    summary: 'Обновить режиссёра',
     description:
-      'Обновляет режиссера в справочнике с возможностью замены фотографии',
+      'ADMIN может обновить отдельные поля. Пропущенные поля сохраняются. Значение null очищает comment или снимает фотографию по photoId. Для замены фото передайте ID собственной загрузки из POST /files. Каждый успешный PATCH обновляет updatedAt, в том числе при передаче прежних значений или пустого объекта {}.',
   })
-  @ApiParam({
-    name: 'id',
-    description: 'ID режиссера',
+  @ApiOkResponse({ type: DirectorDto })
+  @ApiBadRequestResponse({
+    type: ApiErrorDto,
+    description: 'Некорректное тело запроса',
   })
-  @ApiResponse({
-    status: 200,
-    description: 'Режиссер обновлен',
-    type: Director,
+  @ApiForbiddenResponse({
+    type: ApiErrorDto,
+    description: 'Требуются права администратора',
   })
-  @ApiResponse({
-    status: 404,
-    description: 'Режиссер не найден',
+  @ApiNotFoundResponse({ type: ApiErrorDto, description: 'Режиссёр не найден' })
+  @ApiUnsupportedMediaTypeResponse({
+    type: ApiErrorDto,
+    description: 'Ожидается application/json',
   })
-  @ApiBody({ type: UpdateDirectorDto })
-  update(
-    @Param('id') id: string,
-    @Body() updateDirectorDto: UpdateDirectorDto,
-    @UploadedFile() photo?: Express.Multer.File,
-  ): Promise<Director> {
-    return this.directorsService.update(id, updateDirectorDto, photo);
+  @ApiUnprocessableEntityResponse({
+    type: ApiErrorDto,
+    description: 'Недопустимые поля режиссёра, включая photoId',
+  })
+  async update(
+    @Req() request: RequestWithUser,
+    @Param() { id }: DirectorIdParamsDto,
+    @Body() dto: UpdateDirectorDto,
+  ): Promise<DirectorDto> {
+    const result = await this.updateDirector.execute(
+      { ownerId: request.user.id, directorId: id },
+      dto,
+    );
+    if (result.status !== 'error') return result.details;
+
+    if (result.details.code === 'director_not_found') {
+      throw new NotFoundException(result.message);
+    }
+    if (result.details.code === 'photo_unavailable') {
+      throw new UnprocessableEntityException({
+        violations: { photoId: result.message },
+      });
+    }
+    throw new InternalServerErrorException('Internal server error');
   }
 
   @Delete(':id')
+  @UseGuards(adminOnlyGuard)
+  @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
-    summary: 'Удалить режиссера',
-    description: 'Удаляет режиссера из справочника',
+    summary: 'Удалить режиссёра',
+    description: 'Только ADMIN. Связанные фильмы сохраняются.',
   })
-  @ApiParam({
-    name: 'id',
-    description: 'ID режиссера',
+  @ApiNoContentResponse({ description: 'Режиссёр удалён' })
+  @ApiForbiddenResponse({
+    type: ApiErrorDto,
+    description: 'Требуются права администратора',
   })
-  @ApiResponse({
-    status: 200,
-    description: 'Режиссер удален',
-  })
-  @ApiResponse({
-    status: 404,
-    description: 'Режиссер не найден',
-  })
-  async remove(@Param('id') id: string): Promise<void> {
-    return this.directorsService.remove(id);
+  @ApiNotFoundResponse({ type: ApiErrorDto, description: 'Режиссёр не найден' })
+  async remove(@Param() { id }: DirectorIdParamsDto): Promise<void> {
+    const result = await this.deleteDirector.execute(id);
+    if (result.status === 'error') {
+      if (result.details.code === 'director_not_found') {
+        throw new NotFoundException(result.message);
+      }
+      throw new InternalServerErrorException('Internal server error');
+    }
   }
 }
