@@ -1,62 +1,58 @@
 import {
   Injectable,
-  NestMiddleware,
+  InternalServerErrorException,
+  type NestMiddleware,
   UnauthorizedException,
 } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import { JwtService } from './jwt.service';
-import type { AuthUser, JwtPayload } from './auth.types';
-import { User } from '../users/entities/user.entity';
+import type { NextFunction, Request, Response } from 'express';
 import { isUuid } from '../common/utils/uuid.util';
-
-interface AuthRequest {
-  headers?: Record<string, string | undefined>;
-  user?: AuthUser;
-}
+import { UsersAuthService } from '../users/users-auth.service';
+import type { AuthUser, JwtPayload } from './auth.types';
+import { JwtService } from './jwt.service';
 
 @Injectable()
 export class AuthMiddleware implements NestMiddleware {
   constructor(
     private readonly jwtService: JwtService,
-    @InjectRepository(User)
-    private readonly usersRepository: Repository<User>,
+    private readonly users: UsersAuthService,
   ) {}
 
   async use(
-    request: AuthRequest,
-    _response?: unknown,
-    next?: () => void,
-  ): Promise<AuthRequest | void> {
-    const token = this.jwtService.extractTokenFromHeader(request);
+    request: Request & { user?: AuthUser },
+    response: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      request.user = await this.authenticate(request);
+    } catch (error: unknown) {
+      if (error instanceof UnauthorizedException) {
+        response.setHeader('WWW-Authenticate', 'Bearer');
+      }
+      throw error;
+    }
+    next();
+  }
 
+  private async authenticate(request: Request): Promise<AuthUser> {
+    const token = this.jwtService.extractTokenFromHeader(request);
     if (!token) {
       throw new UnauthorizedException('Authorization token required');
     }
 
     const payload = this.verifyToken(token);
-
-    if (!isUuid(payload.userId)) {
+    if (typeof payload.userId !== 'string' || !isUuid(payload.userId)) {
       throw new UnauthorizedException('Invalid token');
     }
 
-    const user = await this.usersRepository.findOne({
-      where: { id: payload.userId },
-      select: { id: true, role: true, isActive: true },
-    });
-
-    if (!user || !user.isActive) {
-      throw new UnauthorizedException('User not found or inactive');
+    const result = await this.users.getActiveActor(payload.userId);
+    switch (result.kind) {
+      case 'success':
+        return result.actor;
+      case 'unavailable':
+        throw new UnauthorizedException('User not found or inactive');
+      case 'internal_error':
+        throw new InternalServerErrorException('Internal server error');
     }
-
-    request.user = { id: user.id, role: user.role };
-
-    if (next) {
-      next();
-      return;
-    }
-
-    return request;
   }
 
   private verifyToken(token: string): JwtPayload {

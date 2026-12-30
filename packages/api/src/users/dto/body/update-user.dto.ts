@@ -14,6 +14,7 @@ export class UpdateUserDto {
 
   @ApiPropertyOptional({
     description: 'Уникальный username пользователя',
+    type: String,
     example: 'newusername',
     nullable: true,
     minLength: 1,
@@ -26,6 +27,8 @@ export class UpdateUserDto {
 
   @ApiPropertyOptional({
     description: 'Email пользователя',
+    type: String,
+    format: 'email',
     example: 'user@example.com',
     nullable: true,
   })

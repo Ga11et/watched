@@ -1,6 +1,10 @@
 import { Injectable } from '@nestjs/common';
-import jwt, { Algorithm, SignOptions, TokenExpiredError } from 'jsonwebtoken';
-import { User } from '../users/entities/user.entity';
+import jwt, {
+  type Algorithm,
+  type SignOptions,
+  TokenExpiredError,
+} from 'jsonwebtoken';
+import type { UserForAuth } from '../users/users.types';
 import type { JwtPayload } from './auth.types';
 
 interface GenerateTokenOptions {
@@ -23,11 +27,14 @@ export class JwtService {
     return (process.env.JWT_ALGORITHM as Algorithm) || 'HS256';
   }
 
-  private getDefaultExpiresIn(): SignOptions['expiresIn'] {
-    return (process.env.JWT_EXPIRES_IN || '24h') as SignOptions['expiresIn'];
+  private getDefaultExpiresIn(): NonNullable<SignOptions['expiresIn']> {
+    return (process.env.JWT_EXPIRES_IN as SignOptions['expiresIn']) || '24h';
   }
 
-  generateToken(user: User, options?: GenerateTokenOptions): string {
+  generateToken(
+    user: Pick<UserForAuth, 'id' | 'username' | 'name' | 'role'>,
+    options?: GenerateTokenOptions,
+  ): string {
     const payload: JwtPayload = {
       userId: user.id,
       username: user.username,

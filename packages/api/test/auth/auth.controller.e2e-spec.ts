@@ -1,6 +1,6 @@
 import request from 'supertest';
 import { User, UserRole } from '../../src/users/entities/user.entity';
-import { GUEST_USER_ID } from '../../src/users/users.types';
+import { GUEST_USER_ID } from '../../src/users/users.constants';
 import {
   createActor,
   createActors,
@@ -157,7 +157,11 @@ describe('AuthController (e2e)', () => {
     api = await startApi();
     actors = await createActors(api);
     const users = api.db.getRepository(User);
-    migratedGuest = await users.findOneByOrFail({ id: GUEST_USER_ID });
+    migratedGuest = await users
+      .createQueryBuilder('guest')
+      .addSelect('guest.passwordHash')
+      .where('guest.id = :id', { id: GUEST_USER_ID })
+      .getOneOrFail();
 
     const { id } = await createActor(api, ownerProfile);
     owner = { ...ownerProfile, id, role: UserRole.USER };

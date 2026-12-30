@@ -5,7 +5,9 @@ import {
   Body,
   HttpCode,
   Req,
+  InternalServerErrorException,
   UnauthorizedException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -14,24 +16,20 @@ import {
   ApiBody,
   ApiBearerAuth,
 } from '@nestjs/swagger';
-import { AuthService } from './auth.service';
+import { UsersAuthService } from '../users/users-auth.service';
 import { JwtService } from './jwt.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { AuthResponseDto } from './dto/auth-response.dto';
 import { AuthUserDto } from './dto/auth-user.dto';
-import { User } from '../users/entities/user.entity';
-import type { AuthUser } from './auth.types';
-
-interface AuthenticatedRequest {
-  user?: AuthUser;
-}
+import type { UserForAuth } from '../users/users.types';
+import type { RequestWithUser } from './auth.types';
 
 @ApiTags('auth')
 @Controller()
 export class AuthController {
   constructor(
-    private readonly authService: AuthService,
+    private readonly users: UsersAuthService,
     private readonly jwtService: JwtService,
   ) {}
 
@@ -40,11 +38,23 @@ export class AuthController {
   @ApiBody({ type: RegisterDto })
   @ApiResponse({ status: 201, type: AuthResponseDto })
   async register(@Body() dto: RegisterDto): Promise<AuthResponseDto> {
-    const user = await this.authService.register(dto);
-    return {
-      user: this.toAuthUserDto(user),
-      token: this.jwtService.generateToken(user),
-    };
+    const { name, username, email, password } = dto;
+    const result = await this.users.register({
+      name,
+      password,
+      ...(username !== undefined && { username }),
+      ...(email !== undefined && { email }),
+    });
+    switch (result.kind) {
+      case 'success':
+        return this.session(result.user);
+      case 'invalid':
+        throw new UnprocessableEntityException({
+          violations: result.violations,
+        });
+      case 'internal_error':
+        throw new InternalServerErrorException('Internal server error');
+    }
   }
 
   @Post('auth/login')
@@ -53,11 +63,20 @@ export class AuthController {
   @ApiBody({ type: LoginDto })
   @ApiResponse({ status: 200, type: AuthResponseDto })
   async login(@Body() dto: LoginDto): Promise<AuthResponseDto> {
-    const result = await this.authService.login(dto.identifier, dto.password);
-    return {
-      user: this.toAuthUserDto(result.user),
-      token: this.jwtService.generateToken(result.user),
-    };
+    const result = await this.users.login({
+      identifier: dto.identifier,
+      password: dto.password,
+    });
+    switch (result.kind) {
+      case 'success':
+        return this.session(result.user);
+      case 'invalid_credentials':
+        throw new UnauthorizedException('Invalid credentials');
+      case 'inactive':
+        throw new UnauthorizedException('User is inactive');
+      case 'internal_error':
+        throw new InternalServerErrorException('Internal server error');
+    }
   }
 
   @Post('auth/guest')
@@ -69,32 +88,43 @@ export class AuthController {
     description: 'Гостевой аккаунт отсутствует или деактивирован',
   })
   async loginAsGuest(): Promise<AuthResponseDto> {
-    const user = await this.authService.loginAsGuest();
-    return {
-      user: this.toAuthUserDto(user),
-      token: this.jwtService.generateToken(user),
-    };
+    const result = await this.users.getGuest();
+    switch (result.kind) {
+      case 'success':
+        return this.session(result.user);
+      case 'missing':
+        throw new UnauthorizedException('Guest account not found');
+      case 'inactive':
+        throw new UnauthorizedException('User is inactive');
+      case 'internal_error':
+        throw new InternalServerErrorException('Internal server error');
+    }
   }
 
   @Get('auth/me')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Получение текущего пользователя' })
   @ApiResponse({ status: 200, type: AuthUserDto })
-  async getMe(@Req() request: AuthenticatedRequest): Promise<AuthUserDto> {
-    const userId = request.user?.id;
-    if (!userId) {
-      throw new UnauthorizedException('Authorization token required');
+  async getMe(@Req() request: RequestWithUser): Promise<AuthUserDto> {
+    const result = await this.users.getCurrentProfile(request.user.id);
+    switch (result.kind) {
+      case 'success':
+        return this.toAuthUserDto(result.user);
+      case 'unavailable':
+        throw new UnauthorizedException('User not found');
+      case 'internal_error':
+        throw new InternalServerErrorException('Internal server error');
     }
-
-    const user = await this.authService.findUserById(userId);
-    if (!user) {
-      throw new UnauthorizedException('User not found');
-    }
-
-    return this.toAuthUserDto(user);
   }
 
-  private toAuthUserDto(user: User): AuthUserDto {
+  private session(user: UserForAuth): AuthResponseDto {
+    return {
+      user: this.toAuthUserDto(user),
+      token: this.jwtService.generateToken(user),
+    };
+  }
+
+  private toAuthUserDto(user: UserForAuth): AuthUserDto {
     return {
       id: user.id,
       username: user.username,

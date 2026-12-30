@@ -1,29 +1,24 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { UserListsModule } from '../user-lists/user-lists.module';
+import { DeleteUserAction } from './actions/delete-user.action';
+import { GetUserDeletionSummaryAction } from './actions/get-user-deletion-summary.action';
 import { User } from './entities/user.entity';
-import { UsersService } from './users.service';
+import { UsersAuthService } from './users-auth.service';
 import { UsersController } from './users.controller';
-import { UserBook } from '../user-lists/entities/user-book.entity';
-import { UserMovie } from '../user-lists/entities/user-movie.entity';
-import { UserSeries } from '../user-lists/entities/user-series.entity';
-import { UserGame } from '../user-lists/entities/user-game.entity';
-import { Movie } from '../movies/entities/movie.entity';
-import { Director } from '../directors/entities/director.entity';
+import { UsersRepository } from './users.repository';
+import { UsersService } from './users.service';
 
 @Module({
-  imports: [
-    TypeOrmModule.forFeature([
-      User,
-      UserBook,
-      UserMovie,
-      UserSeries,
-      UserGame,
-      Movie,
-      Director,
-    ]),
-  ],
-  providers: [UsersService],
+  imports: [TypeOrmModule.forFeature([User]), UserListsModule],
   controllers: [UsersController],
-  exports: [UsersService],
+  providers: [
+    UsersRepository,
+    UsersService,
+    UsersAuthService,
+    GetUserDeletionSummaryAction,
+    DeleteUserAction,
+  ],
+  exports: [UsersAuthService],
 })
 export class UsersModule {}

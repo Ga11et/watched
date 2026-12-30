@@ -1,6 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { IsEnum } from 'class-validator';
-import { UserRole } from '../entities/user.entity';
+import { UserRole } from '../../users.constants';
 
 export class ChangeUserRoleDto {
   @ApiProperty({
@@ -9,5 +9,5 @@ export class ChangeUserRoleDto {
     example: UserRole.USER,
   })
   @IsEnum(UserRole)
-  role: UserRole;
+  role!: UserRole;
 }

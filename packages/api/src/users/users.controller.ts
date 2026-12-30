@@ -1,386 +1,288 @@
 import {
-  Controller,
-  Get,
-  Patch,
-  Delete,
-  Param,
   Body,
-  Request,
+  ConflictException,
+  Controller,
+  Delete,
   ForbiddenException,
+  Get,
+  HttpCode,
+  HttpStatus,
+  InternalServerErrorException,
   NotFoundException,
+  Param,
+  Patch,
   Query,
-  ParseBoolPipe,
-  UnprocessableEntityException,
+  Req,
+  UseGuards,
 } from '@nestjs/common';
 import {
-  ApiTags,
-  ApiOperation,
-  ApiParam,
-  ApiQuery,
-  ApiResponse,
+  ApiBadRequestResponse,
   ApiBearerAuth,
+  ApiConflictResponse,
+  ApiForbiddenResponse,
+  ApiInternalServerErrorResponse,
+  ApiNoContentResponse,
+  ApiNotFoundResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+  ApiUnauthorizedResponse,
+  ApiUnprocessableEntityResponse,
+  ApiUnsupportedMediaTypeResponse,
 } from '@nestjs/swagger';
-import { UsersService } from './users.service';
-import { UserDto } from './dto/user.dto';
-import { UserDeletionSummaryDto } from './dto/user-deletion-summary.dto';
-import { UpdateUserDto } from './dto/update-user.dto';
-import { ChangeUserRoleDto } from './dto/change-user-role.dto';
-import { UserRole } from './entities/user.entity';
+import type { RequestWithUser } from '../auth/auth.types';
+import { ApiErrorDto } from '../common/dto/response/api-error.dto';
+import { DeleteUserAction } from './actions/delete-user.action';
+import { GetUserDeletionSummaryAction } from './actions/get-user-deletion-summary.action';
+import { ChangeUserRoleDto } from './dto/body/change-user-role.dto';
+import { UpdateUserDto } from './dto/body/update-user.dto';
+import { UserIdentifierParamsDto } from './dto/params/user-identifier-params.dto';
+import { ListUsersQueryDto } from './dto/query/list-users-query.dto';
+import { UserDeletionSummaryDto } from './dto/response/user-deletion-summary.dto';
+import { UserDto } from './dto/response/user.dto';
 import {
-  canChangeUserRole,
-  canDeactivateUsers,
-  canDeleteUsers,
-  canFilterUsersByRole,
-  canViewInactiveUser,
-} from './users.policy';
-import type { AuthUser } from '../auth/auth.types';
-
-interface AuthRequest {
-  user?: AuthUser;
-  query?: Record<string, string | undefined>;
-}
+  adminOnlyGuard,
+  emptyBodyGuard,
+  jsonOnlyGuard,
+  userOrAdminGuard,
+} from './users.guards';
+import { UsersService } from './users.service';
+import type { DeletionError } from './users.types';
 
 @ApiTags('users')
+@ApiBearerAuth()
+@ApiUnauthorizedResponse({
+  type: ApiErrorDto,
+  description: 'Требуется активная сессия',
+  headers: {
+    'WWW-Authenticate': { schema: { type: 'string', example: 'Bearer' } },
+  },
+})
+@ApiInternalServerErrorResponse({
+  type: ApiErrorDto,
+  description: 'Ошибка сервера',
+})
 @Controller('users')
 export class UsersController {
-  constructor(private usersService: UsersService) {}
-
-  @Get(':identifier')
-  @ApiBearerAuth()
-  @ApiOperation({ summary: 'Get user by UUID or username' })
-  @ApiParam({
-    name: 'identifier',
-    type: 'string',
-    description: 'User UUID or username',
-  })
-  @ApiResponse({
-    status: 200,
-    description: 'User found',
-    type: UserDto,
-  })
-  @ApiResponse({
-    status: 401,
-    description: 'Unauthorized',
-  })
-  @ApiResponse({
-    status: 404,
-    description:
-      'User not found; an inactive user is reported the same way to everyone except ADMIN',
-  })
-  async getUser(
-    @Request() req: AuthRequest,
-    @Param('identifier') identifier: string,
-  ): Promise<UserDto> {
-    if (!req.user) {
-      throw new ForbiddenException('Unauthorized');
-    }
-
-    const user = await this.usersService.getUserByIdentifier(identifier);
-
-    if (!user.isActive && !canViewInactiveUser(req.user)) {
-      throw new NotFoundException('User not found');
-    }
-
-    return this.usersService.toUserDto(user, req.user);
-  }
+  constructor(
+    private readonly users: UsersService,
+    private readonly deletionSummary: GetUserDeletionSummaryAction,
+    private readonly deleteUser: DeleteUserAction,
+  ) {}
 
   @Get()
-  @ApiBearerAuth()
   @ApiOperation({
-    summary: 'Get all users (filtered by role)',
+    summary: 'Получить список пользователей',
+    description:
+      'GUEST и USER видят только активные профили. ADMIN видит все профили и может применять фильтры роли и активности. Порядок по дате создания от новых к старым, затем по ID по возрастанию.',
   })
-  @ApiQuery({
-    name: 'search',
-    type: 'string',
-    required: false,
-    description: 'Search by name or username; ADMIN also searches by email',
+  @ApiOkResponse({ type: [UserDto] })
+  @ApiUnprocessableEntityResponse({
+    type: ApiErrorDto,
+    description: 'Недопустимые параметры запроса',
   })
-  @ApiQuery({
-    name: 'role',
-    enum: UserRole,
-    required: false,
-    description: 'Filter by role (ADMIN only)',
-  })
-  @ApiQuery({
-    name: 'isActive',
-    type: 'boolean',
-    required: false,
-    description: 'Filter by active status (ADMIN only)',
-  })
-  @ApiResponse({
-    status: 200,
-    description: 'List of users',
-    type: [UserDto],
-  })
-  @ApiResponse({
-    status: 401,
-    description: 'Unauthorized',
-  })
-  async getAllUsers(
-    @Request() req: AuthRequest,
-    @Query('search') search?: string,
-    @Query('role') role?: UserRole,
-    @Query(
-      'isActive',
-      new ParseBoolPipe({
-        optional: true,
-        exceptionFactory: (message) =>
-          new UnprocessableEntityException({
-            message,
-            violations: { isActive: message },
-          }),
-      }),
-    )
-    isActive?: boolean | string,
+  findAll(
+    @Req() request: RequestWithUser,
+    @Query() query: ListUsersQueryDto,
   ): Promise<UserDto[]> {
-    if (!req.user) {
-      throw new ForbiddenException('Unauthorized');
-    }
+    return this.users.findAll(request.user, query);
+  }
 
-    const actor = req.user;
-    let roleFilter: UserRole | undefined;
-    let isActiveFilter: boolean | undefined = true;
-
-    if (canFilterUsersByRole(actor)) {
-      roleFilter = role;
-    }
-
-    if (canViewInactiveUser(actor)) {
-      isActiveFilter = typeof isActive === 'boolean' ? isActive : undefined;
-    }
-
-    const users = await this.usersService.getAllUsers(actor, {
-      search,
-      role: roleFilter,
-      isActive: isActiveFilter,
-    });
-
-    return users.map((user) => this.usersService.toUserDto(user, actor));
+  @Get(':identifier')
+  @ApiOperation({
+    summary: 'Получить профиль по UUID или логину',
+    description:
+      'GUEST и USER видят активные профили, ADMIN также видит неактивные. Только владелец и ADMIN получают email.',
+  })
+  @ApiOkResponse({ type: UserDto })
+  @ApiNotFoundResponse({
+    type: ApiErrorDto,
+    description: 'Профиль не найден или скрыт',
+  })
+  findOne(
+    @Req() request: RequestWithUser,
+    @Param() { identifier }: UserIdentifierParamsDto,
+  ): Promise<UserDto> {
+    return this.users.findOne(request.user, identifier);
   }
 
   @Patch(':identifier')
-  @ApiBearerAuth()
-  @ApiOperation({ summary: 'Update user profile (owner or ADMIN)' })
-  @ApiParam({
-    name: 'identifier',
-    type: 'string',
-    description: 'User UUID or username',
-  })
-  @ApiResponse({
-    status: 200,
-    description: 'User updated',
-    type: UserDto,
-  })
-  @ApiResponse({
-    status: 401,
-    description: 'Unauthorized',
-  })
-  @ApiResponse({
-    status: 403,
-    description: 'Not allowed to edit this user',
-  })
-  @ApiResponse({
-    status: 404,
+  @UseGuards(userOrAdminGuard, jsonOnlyGuard)
+  @ApiOperation({
+    summary: 'Обновить профиль',
     description:
-      'User not found; an inactive user is reported the same way to everyone except ADMIN',
+      'USER может изменить свой профиль, ADMIN — любой, кроме общего гостевого. Пробелы по краям строк удаляются. Пропущенные поля сохраняются. Для очистки логина или email передайте null. Пустая строка недопустима. Должен остаться хотя бы один способ входа. Без фактических изменений updatedAt сохраняется.',
   })
-  @ApiResponse({
-    status: 409,
-    description: 'Cannot edit guest account',
+  @ApiOkResponse({ type: UserDto })
+  @ApiBadRequestResponse({
+    type: ApiErrorDto,
+    description: 'Некорректный JSON',
   })
-  @ApiResponse({
-    status: 422,
+  @ApiForbiddenResponse({
+    type: ApiErrorDto,
+    description: 'Нет права изменять профиль',
+  })
+  @ApiNotFoundResponse({
+    type: ApiErrorDto,
+    description: 'Профиль не найден или скрыт',
+  })
+  @ApiConflictResponse({
+    type: ApiErrorDto,
+    description: 'Общий гостевой профиль защищён от изменений',
+  })
+  @ApiUnsupportedMediaTypeResponse({
+    type: ApiErrorDto,
+    description: 'Ожидается application/json',
+  })
+  @ApiUnprocessableEntityResponse({
+    type: ApiErrorDto,
     description:
-      'Invalid body (including any role or other non-editable field), invalid resulting profile, or taken username/email',
+      'Некорректные поля или итоговый профиль, логин или адрес уже занят',
   })
-  async updateUser(
-    @Request() req: AuthRequest,
-    @Param('identifier') identifier: string,
+  update(
+    @Req() request: RequestWithUser,
+    @Param() { identifier }: UserIdentifierParamsDto,
     @Body() dto: UpdateUserDto,
   ): Promise<UserDto> {
-    if (!req.user) {
-      throw new ForbiddenException('Unauthorized');
-    }
-
-    const user = await this.usersService.updateUser(identifier, dto, req.user);
-    return this.usersService.toUserDto(user, req.user);
-  }
-
-  @Patch(':identifier/deactivate')
-  @ApiBearerAuth()
-  @ApiOperation({ summary: 'Deactivate user (admin only)' })
-  @ApiParam({
-    name: 'identifier',
-    type: 'string',
-    description: 'User UUID or username',
-  })
-  @ApiResponse({
-    status: 200,
-    description: 'User deactivated',
-    type: UserDto,
-  })
-  @ApiResponse({
-    status: 401,
-    description: 'Unauthorized',
-  })
-  @ApiResponse({
-    status: 403,
-    description: 'Forbidden',
-  })
-  @ApiResponse({
-    status: 404,
-    description: 'User not found',
-  })
-  @ApiResponse({
-    status: 409,
-    description: 'Cannot deactivate self',
-  })
-  @ApiResponse({
-    status: 422,
-    description: 'Unprocessable entity',
-  })
-  async deactivateUser(
-    @Request() req: AuthRequest,
-    @Param('identifier') identifier: string,
-  ): Promise<UserDto> {
-    if (!req.user || !canDeactivateUsers(req.user)) {
-      throw new ForbiddenException('Admin access required');
-    }
-
-    const user = await this.usersService.deactivateUser(identifier, req.user);
-    return this.usersService.toUserDto(user, req.user);
-  }
-
-  @Get(':identifier/deletion-summary')
-  @ApiBearerAuth()
-  @ApiOperation({
-    summary: 'Get counts of user list entries to be deleted (admin only)',
-  })
-  @ApiParam({
-    name: 'identifier',
-    type: 'string',
-    description: 'User UUID or username',
-  })
-  @ApiResponse({
-    status: 200,
-    description: 'Deletion summary',
-    type: UserDeletionSummaryDto,
-  })
-  @ApiResponse({
-    status: 401,
-    description: 'Unauthorized',
-  })
-  @ApiResponse({
-    status: 403,
-    description: 'Forbidden',
-  })
-  @ApiResponse({
-    status: 404,
-    description: 'User not found',
-  })
-  @ApiResponse({
-    status: 409,
-    description: 'Cannot delete self or guest account',
-  })
-  async getDeletionSummary(
-    @Request() req: AuthRequest,
-    @Param('identifier') identifier: string,
-  ): Promise<UserDeletionSummaryDto> {
-    if (!req.user || !canDeleteUsers(req.user)) {
-      throw new ForbiddenException('Admin access required');
-    }
-
-    return this.usersService.getDeletionSummary(identifier, req.user);
-  }
-
-  @Delete(':identifier')
-  @ApiBearerAuth()
-  @ApiOperation({
-    summary: 'Delete user and all related user-entities (admin only)',
-  })
-  @ApiParam({
-    name: 'identifier',
-    type: 'string',
-    description: 'User UUID or username',
-  })
-  @ApiResponse({
-    status: 200,
-    description: 'User deleted',
-  })
-  @ApiResponse({
-    status: 401,
-    description: 'Unauthorized',
-  })
-  @ApiResponse({
-    status: 403,
-    description: 'Forbidden',
-  })
-  @ApiResponse({
-    status: 404,
-    description: 'User not found',
-  })
-  @ApiResponse({
-    status: 409,
-    description: 'Cannot delete self or guest account',
-  })
-  async deleteUser(
-    @Request() req: AuthRequest,
-    @Param('identifier') identifier: string,
-  ): Promise<void> {
-    if (!req.user || !canDeleteUsers(req.user)) {
-      throw new ForbiddenException('Admin access required');
-    }
-
-    await this.usersService.deleteUser(identifier, req.user);
+    return this.users.update(request.user, identifier, dto);
   }
 
   @Patch(':identifier/role')
-  @ApiBearerAuth()
-  @ApiOperation({ summary: 'Change user role (admin only)' })
-  @ApiParam({
-    name: 'identifier',
-    type: 'string',
-    description: 'User UUID or username',
+  @UseGuards(adminOnlyGuard, jsonOnlyGuard)
+  @ApiOperation({
+    summary: 'Изменить роль пользователя',
+    description:
+      'Только ADMIN. Можно изменить собственную роль. Новые права действуют со следующего запроса, включая ранее выданные токены. Повтор той же роли сохраняет updatedAt.',
   })
-  @ApiResponse({
-    status: 200,
-    description: 'User role changed',
-    type: UserDto,
+  @ApiOkResponse({ type: UserDto })
+  @ApiBadRequestResponse({
+    type: ApiErrorDto,
+    description: 'Некорректный JSON',
   })
-  @ApiResponse({
-    status: 401,
-    description: 'Unauthorized',
+  @ApiForbiddenResponse({
+    type: ApiErrorDto,
+    description: 'Требуются права администратора',
   })
-  @ApiResponse({
-    status: 403,
-    description: 'Forbidden',
+  @ApiNotFoundResponse({ type: ApiErrorDto, description: 'Профиль не найден' })
+  @ApiConflictResponse({
+    type: ApiErrorDto,
+    description: 'Нельзя изменить роль общего гостевого аккаунта',
   })
-  @ApiResponse({
-    status: 404,
-    description: 'User not found',
+  @ApiUnsupportedMediaTypeResponse({
+    type: ApiErrorDto,
+    description: 'Ожидается application/json',
   })
-  @ApiResponse({
-    status: 409,
-    description: 'Cannot change guest account role',
+  @ApiUnprocessableEntityResponse({
+    type: ApiErrorDto,
+    description: 'Некорректная роль или итоговый профиль',
   })
-  @ApiResponse({
-    status: 422,
-    description: 'Unprocessable entity',
-  })
-  async changeUserRole(
-    @Request() req: AuthRequest,
-    @Param('identifier') identifier: string,
+  changeRole(
+    @Req() request: RequestWithUser,
+    @Param() { identifier }: UserIdentifierParamsDto,
     @Body() dto: ChangeUserRoleDto,
   ): Promise<UserDto> {
-    if (!req.user || !canChangeUserRole(req.user)) {
-      throw new ForbiddenException('Admin access required');
-    }
+    return this.users.changeRole(request.user, identifier, dto.role);
+  }
 
-    const user = await this.usersService.changeUserRole(
-      identifier,
-      dto,
-      req.user,
-    );
-    return this.usersService.toUserDto(user, req.user);
+  @Patch(':identifier/deactivate')
+  @UseGuards(adminOnlyGuard, emptyBodyGuard)
+  @ApiOperation({
+    summary: 'Деактивировать пользователя',
+    description:
+      'ADMIN может деактивировать другой аккаунт, включая общего гостя. Следующий запрос с прежним токеном отклоняется. Повторная деактивация сохраняет updatedAt. Запрос без тела.',
+  })
+  @ApiOkResponse({ type: UserDto })
+  @ApiBadRequestResponse({
+    type: ApiErrorDto,
+    description: 'Некорректный JSON',
+  })
+  @ApiForbiddenResponse({
+    type: ApiErrorDto,
+    description: 'Требуются права администратора',
+  })
+  @ApiNotFoundResponse({ type: ApiErrorDto, description: 'Профиль не найден' })
+  @ApiConflictResponse({
+    type: ApiErrorDto,
+    description: 'Нельзя деактивировать себя',
+  })
+  @ApiUnprocessableEntityResponse({
+    type: ApiErrorDto,
+    description: 'Передано тело запроса или профиль некорректен',
+  })
+  deactivate(
+    @Req() request: RequestWithUser,
+    @Param() { identifier }: UserIdentifierParamsDto,
+  ): Promise<UserDto> {
+    return this.users.deactivate(request.user, identifier);
+  }
+
+  @Get(':identifier/deletion-summary')
+  @UseGuards(adminOnlyGuard)
+  @ApiOperation({
+    summary: 'Получить количество записей перед удалением пользователя',
+    description:
+      'Только ADMIN. Возвращает число личных записей по каждому из четырёх списков без изменения данных.',
+  })
+  @ApiOkResponse({ type: UserDeletionSummaryDto })
+  @ApiForbiddenResponse({
+    type: ApiErrorDto,
+    description: 'Требуются права администратора',
+  })
+  @ApiNotFoundResponse({ type: ApiErrorDto, description: 'Профиль не найден' })
+  @ApiConflictResponse({
+    type: ApiErrorDto,
+    description: 'Нельзя запросить сводку для себя или общего гостя',
+  })
+  async getDeletionSummary(
+    @Req() request: RequestWithUser,
+    @Param() { identifier }: UserIdentifierParamsDto,
+  ): Promise<UserDeletionSummaryDto> {
+    const result = await this.deletionSummary.execute(request.user, identifier);
+    if (result.status === 'error') {
+      this.throwDeletionError(result.details, result.message);
+    }
+    return result.details;
+  }
+
+  @Delete(':identifier')
+  @UseGuards(adminOnlyGuard)
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Удалить пользователя и его личные записи',
+    description:
+      'Только ADMIN. Удаление выполняется в одной транзакции. Каталоги и списки других владельцев сохраняются.',
+  })
+  @ApiNoContentResponse({ description: 'Аккаунт удалён' })
+  @ApiForbiddenResponse({
+    type: ApiErrorDto,
+    description: 'Требуются права администратора',
+  })
+  @ApiNotFoundResponse({ type: ApiErrorDto, description: 'Профиль не найден' })
+  @ApiConflictResponse({
+    type: ApiErrorDto,
+    description: 'Нельзя удалить себя или общего гостя',
+  })
+  async remove(
+    @Req() request: RequestWithUser,
+    @Param() { identifier }: UserIdentifierParamsDto,
+  ): Promise<void> {
+    const result = await this.deleteUser.execute(request.user, identifier);
+    if (result.status === 'error') {
+      this.throwDeletionError(result.details, result.message);
+    }
+  }
+
+  private throwDeletionError({ code }: DeletionError, message: string): never {
+    switch (code) {
+      case 'forbidden':
+        throw new ForbiddenException(message);
+      case 'user_not_found':
+        throw new NotFoundException(message);
+      case 'self':
+      case 'shared_guest':
+        throw new ConflictException(message);
+      case 'internal_error':
+        throw new InternalServerErrorException('Internal server error');
+    }
   }
 }
