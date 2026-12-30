@@ -58,17 +58,6 @@ export class AuthorsService {
     return this.toAuthorDto(author);
   }
 
-  private async requireAuthorForUpdate(
-    id: string,
-    manager: EntityManager,
-  ): Promise<Author> {
-    const author = isUuid(id)
-      ? await this.authors.findByForUpdate(id, manager)
-      : null;
-    if (!author) throw new NotFoundException(`Автор с ID ${id} не найден`);
-    return author;
-  }
-
   create(dto: CreateAuthorDto): Author {
     const author = new Author();
     author.fullName = dto.fullName;
@@ -82,7 +71,11 @@ export class AuthorsService {
     dto: UpdateAuthorDto,
     manager: EntityManager,
   ): Promise<{ author: Author; changed: boolean }> {
-    const author = await this.requireAuthorForUpdate(id, manager);
+    const author = isUuid(id)
+      ? await this.authors.findByForUpdate(id, manager)
+      : null;
+    if (!author) throw new NotFoundException(`Автор с ID ${id} не найден`);
+
     const changed =
       (dto.fullName !== undefined && dto.fullName !== author.fullName) ||
       (dto.comment !== undefined && dto.comment !== author.comment) ||
@@ -102,7 +95,11 @@ export class AuthorsService {
 
   async remove(id: string): Promise<void> {
     const photo = await this.db.transaction(async (manager) => {
-      const author = await this.requireAuthorForUpdate(id, manager);
+      const author = isUuid(id)
+        ? await this.authors.findByForUpdate(id, manager)
+        : null;
+      if (!author) throw new NotFoundException(`Автор с ID ${id} не найден`);
+
       await this.authors.remove(author.id, manager);
       return author.photo;
     });
