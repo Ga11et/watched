@@ -54,8 +54,4 @@ export class AuthorsRepository {
   async remove(id: string, manager: EntityManager): Promise<void> {
     await manager.delete(Author, id);
   }
-
-  usesPhoto(photo: string): Promise<boolean> {
-    return this.authors.existsBy({ photo });
-  }
 }

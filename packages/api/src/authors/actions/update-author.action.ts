@@ -1,13 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { FilesService } from '../../files/files.service';
-import { AuthorsService } from '../authors.service';
+import type { UploadedFile } from '../../files/files.types';
+import { AuthorsService, PhotoUnavailableError } from '../authors.service';
 import type { AuthorWriteResult } from '../authors.types';
 import type { UpdateAuthorDto } from '../dto/body/update-author.dto';
-import {
-  AuthorPhotoChange,
-  PhotoUnavailableError,
-} from './author-photo-change';
 
 @Injectable()
 export class UpdateAuthorAction {
@@ -21,64 +18,71 @@ export class UpdateAuthorAction {
     ids: { readonly ownerId: string; readonly authorId: string },
     dto: UpdateAuthorDto,
   ): Promise<AuthorWriteResult> {
-    const photo = new AuthorPhotoChange(this.files, this.authors);
+    let upload: UploadedFile | null = null;
+    let newPhoto: string | null = null;
+    let previousPhoto: string | null = null;
+    let result: AuthorWriteResult;
     try {
-      const result = await this.db.transaction<AuthorWriteResult>(
-        async (manager) => {
-          const author = await this.authors.findByIdForUpdate(
-            ids.authorId,
+      result = await this.db.transaction<AuthorWriteResult>(async (manager) => {
+        const author = await this.authors.findByIdForUpdate(
+          ids.authorId,
+          manager,
+        );
+        if (!author) {
+          return {
+            status: 'error',
+            details: { code: 'author_not_found' },
+            message: `Автор с ID ${ids.authorId} не найден`,
+          };
+        }
+
+        const {
+          fullName = author.fullName,
+          comment = author.comment,
+          photoId,
+        } = dto;
+        const photoChanged =
+          photoId !== undefined && (photoId !== null || author.photo !== null);
+        if (
+          fullName === author.fullName &&
+          comment === author.comment &&
+          !photoChanged
+        ) {
+          return {
+            status: 'skip',
+            details: this.authors.toAuthorDto(author),
+            message: 'Данные автора не изменились',
+          };
+        }
+
+        author.fullName = fullName;
+        author.comment = comment;
+        author.updatedAt = new Date();
+        if (photoId != null) {
+          upload = await this.files.take(
+            { ownerId: ids.ownerId, fileId: photoId },
             manager,
           );
-          if (!author) {
-            return {
-              status: 'error',
-              details: { code: 'author_not_found' },
-              message: `Автор с ID ${ids.authorId} не найден`,
-            };
-          }
-
-          const {
-            fullName = author.fullName,
-            comment = author.comment,
-            photoId,
-          } = dto;
-          const photoChanged =
-            photoId !== undefined &&
-            (photoId !== null || author.photo !== null);
-          if (
-            fullName === author.fullName &&
-            comment === author.comment &&
-            !photoChanged
-          ) {
-            return {
-              status: 'skip',
-              details: this.authors.toAuthorDto(author),
-              message: 'Данные автора не изменились',
-            };
-          }
-
-          author.fullName = fullName;
-          author.comment = comment;
-          author.updatedAt = new Date();
-          if (photoChanged) {
-            const ref =
-              photoId === null
-                ? null
-                : { ownerId: ids.ownerId, fileId: photoId };
-            await photo.apply(author, ref, manager);
-          }
-          const saved = await this.authors.save(author, manager);
-          return {
-            status: 'success',
-            details: saved,
-            message: 'Автор обновлён',
-          };
-        },
-      );
-      await photo.afterCommit();
-      return result;
+          if (!upload) throw new PhotoUnavailableError();
+          newPhoto = await this.authors.savePhoto(upload);
+        }
+        if (photoChanged) {
+          previousPhoto = author.photo;
+          author.photo = newPhoto;
+        }
+        const saved = await this.authors.save(author, manager);
+        return {
+          status: 'success',
+          details: saved,
+          message: 'Автор обновлён',
+        };
+      });
     } catch (error: unknown) {
-      await photo.afterRollback();
+      if (newPhoto) {
+        await this.authors
+          .removePhoto(newPhoto)
+          .catch(AuthorsService.logPhotoCleanupError);
+      }
       if (error instanceof PhotoUnavailableError) {
         return {
           status: 'error',
@@ -92,5 +96,17 @@ export class UpdateAuthorAction {
         message: 'Не удалось обновить автора',
       };
     }
+
+    if (upload) {
+      await this.files
+        .removeFile(upload)
+        .catch(AuthorsService.logPhotoCleanupError);
+    }
+    if (previousPhoto) {
+      await this.authors
+        .removePhoto(previousPhoto)
+        .catch(AuthorsService.logPhotoCleanupError);
+    }
+    return result;
   }
 }

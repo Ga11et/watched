@@ -1124,6 +1124,7 @@ describe('AuthorsController (e2e)', () => {
           .send({ comment: 'Новый комментарий' })
           .expect(200);
         expect(kept.body).toHaveProperty('photo', firstUrl);
+        await request(api.server).get(firstUrl).expect(200, PNG_IMAGE);
         const changed = await editAuthor(id)
           .send({ photoId: second })
           .expect(200);

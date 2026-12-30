@@ -21,10 +21,14 @@ const extensions = new Map([
   ['image/avif', '.avif'],
 ]);
 
+export class PhotoUnavailableError extends Error {
+  constructor() {
+    super('Фотография недоступна');
+  }
+}
+
 @Injectable()
 export class AuthorsService {
-  private readonly logger = new Logger(AuthorsService.name);
-
   constructor(private readonly authors: AuthorsRepository) {}
 
   toAuthorDto(author: Author): AuthorDto {
@@ -69,7 +73,7 @@ export class AuthorsService {
     return this.authors.remove(id, manager);
   }
 
-  async savePhoto({ path, contentType }: UploadedFile): Promise<string | null> {
+  async savePhoto({ path, contentType }: UploadedFile): Promise<string> {
     const name = randomUUID() + (extensions.get(contentType) ?? '.bin');
     const folder = join('uploads', 'authors');
     await mkdir(folder, { recursive: true });
@@ -83,23 +87,22 @@ export class AuthorsService {
         'code' in error &&
         error.code === 'ENOENT'
       ) {
-        return null;
+        throw new PhotoUnavailableError();
       }
       throw error;
     }
   }
 
-  async removeUnusedPhoto(photo: string | null): Promise<void> {
+  async removePhoto(photo: string | null): Promise<void> {
     if (!photo || !/^\/uploads\/authors\/[^/\\]+$/.test(photo)) return;
-    try {
-      if (!(await this.authors.usesPhoto(photo))) {
-        await rm(join(process.cwd(), photo), { force: true });
-      }
-    } catch (error: unknown) {
-      this.logger.warn(
-        'Не удалось удалить неиспользуемую фотографию автора',
-        error,
-      );
-    }
+    await rm(join(process.cwd(), photo), { force: true });
+  }
+
+  static logPhotoCleanupError(this: void, error: unknown): void {
+    Logger.warn(
+      'Не удалось удалить фотографию автора',
+      error,
+      AuthorsService.name,
+    );
   }
 }
