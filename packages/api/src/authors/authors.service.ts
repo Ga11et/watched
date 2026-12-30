@@ -7,7 +7,6 @@ import { DataSource, type EntityManager } from 'typeorm';
 import { isUuid } from '../common/utils/uuid.util';
 import type { UploadedFile } from '../files/files.types';
 import { AuthorsRepository } from './authors.repository';
-import type { UpdateAuthorDto } from './dto/body/update-author.dto';
 import type { ListAuthorsQueryDto } from './dto/query/list-authors-query.dto';
 import type { AuthorDto } from './dto/response/author.dto';
 import type { AuthorStatsDto } from './dto/response/author-stats.dto';
@@ -57,27 +56,12 @@ export class AuthorsService {
     return this.toAuthorDto(author);
   }
 
-  async prepareUpdate(
+  async findByForUpdate(
     id: string,
-    dto: UpdateAuthorDto,
     manager: EntityManager,
-  ): Promise<{ author: Author; changed: boolean }> {
-    const author = isUuid(id)
-      ? await this.authors.findByForUpdate(id, manager)
-      : null;
-    if (!author) throw new NotFoundException(`Автор с ID ${id} не найден`);
-
-    const changed =
-      (dto.fullName !== undefined && dto.fullName !== author.fullName) ||
-      (dto.comment !== undefined && dto.comment !== author.comment) ||
-      (dto.photoId !== undefined &&
-        (dto.photoId !== null || author.photo !== null));
-    if (!changed) return { author, changed };
-
-    if (dto.fullName !== undefined) author.fullName = dto.fullName;
-    if (dto.comment !== undefined) author.comment = dto.comment;
-    author.updatedAt = new Date();
-    return { author, changed };
+  ): Promise<Author | null> {
+    if (!isUuid(id)) return null;
+    return this.authors.findByForUpdate(id, manager);
   }
 
   async save(author: Author, manager: EntityManager): Promise<AuthorDto> {
@@ -86,9 +70,7 @@ export class AuthorsService {
 
   async remove(id: string): Promise<void> {
     const photo = await this.db.transaction(async (manager) => {
-      const author = isUuid(id)
-        ? await this.authors.findByForUpdate(id, manager)
-        : null;
+      const author = await this.findByForUpdate(id, manager);
       if (!author) throw new NotFoundException(`Автор с ID ${id} не найден`);
 
       await this.authors.remove(author.id, manager);
