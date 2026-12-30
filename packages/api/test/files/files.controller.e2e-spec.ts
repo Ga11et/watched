@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { access, rm } from 'node:fs/promises';
 import request from 'supertest';
 import { cleanupFiles } from '../../src/files/commands/cleanup-files.command';
-import { TemporaryFile } from '../../src/files/entities/temporary-file.entity';
+import { MediaFile } from '../../src/files/entities/media-file.entity';
 import { FilesRepository } from '../../src/files/files.repository';
 import { FilesService } from '../../src/files/files.service';
 import {
@@ -21,7 +21,7 @@ describe('FilesController (e2e)', () => {
   beforeAll(async () => {
     api = await startApi();
     actors = await createActors(api);
-    const repository = new FilesRepository(api.db.getRepository(TemporaryFile));
+    const repository = new FilesRepository(api.db.getRepository(MediaFile));
     files = new FilesService(repository, api.db);
   });
 
@@ -61,9 +61,7 @@ describe('FilesController (e2e)', () => {
   }
 
   async function privatePath(id: string) {
-    const file = await api.db
-      .getRepository(TemporaryFile)
-      .findOneByOrFail({ id });
+    const file = await api.db.getRepository(MediaFile).findOneByOrFail({ id });
     return file.path;
   }
 
@@ -263,7 +261,7 @@ describe('FilesController (e2e)', () => {
     const path = await privatePath(expired);
     await access(path);
     await api.db
-      .getRepository(TemporaryFile)
+      .getRepository(MediaFile)
       .update(expired, { expiresAt: new Date(0) });
     await expect(tryPublish(expired)).resolves.toBeNull();
     expect(await cleanupFiles(api.db)).toBe(1);

@@ -1,12 +1,15 @@
 import { Column, Entity, PrimaryGeneratedColumn } from 'typeorm';
 
-@Entity('temporary_file')
-export class TemporaryFile {
+@Entity('media_file')
+export class MediaFile {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
   @Column({ type: 'uuid', nullable: true })
   ownerId: string | null;
+
+  @Column({ type: 'text' })
+  contentType: string;
 
   @Column({ type: 'text', unique: true })
   path: string;

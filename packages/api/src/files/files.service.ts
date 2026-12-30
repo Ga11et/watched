@@ -6,13 +6,22 @@ import {
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { copyFile, mkdir, rm } from 'node:fs/promises';
-import { extname, join } from 'node:path';
+import { join } from 'node:path';
 import { DataSource, type EntityManager } from 'typeorm';
 import { isUuid } from '../common/utils/uuid.util';
 import type { UploadedFileDto } from './dto/response/uploaded-file.dto';
 import { UPLOAD_LIFETIME_MS } from './files.constants';
 import { FilesRepository } from './files.repository';
 import type { UseUploadInput } from './files.types';
+
+// В публичное имя попадают только расширения растровых изображений.
+const extensions = new Map([
+  ['image/jpeg', '.jpg'],
+  ['image/png', '.png'],
+  ['image/gif', '.gif'],
+  ['image/webp', '.webp'],
+  ['image/avif', '.avif'],
+]);
 
 @Injectable()
 export class FilesService {
@@ -37,6 +46,7 @@ export class FilesService {
       const id = await this.files.upload({
         ownerId,
         path: file.path,
+        contentType: file.mimetype,
         expiresAt,
       });
       return { id, expiresAt: expiresAt.toISOString() };
@@ -62,7 +72,11 @@ export class FilesService {
         const file = await this.files.lockUpload(fileId, ownerId, manager);
         if (!file || file.expiresAt.getTime() <= Date.now()) return null;
 
-        const name = await this.copyUpload(file.path, directory);
+        const name = await this.copyUpload(
+          file.path,
+          file.contentType,
+          directory,
+        );
         if (!name) return null;
         copy = join('uploads', directory, name);
         await this.files.remove(fileId, manager);
@@ -80,9 +94,10 @@ export class FilesService {
 
   private async copyUpload(
     path: string,
+    contentType: string,
     directory: string,
   ): Promise<string | null> {
-    const name = randomUUID() + (extname(path) || '.bin');
+    const name = randomUUID() + (extensions.get(contentType) ?? '.bin');
     const folder = join('uploads', directory);
     await mkdir(folder, { recursive: true });
     try {

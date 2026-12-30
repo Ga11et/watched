@@ -1,11 +1,11 @@
 import type { DataSource } from 'typeorm';
 import db from '../../database/data-source';
-import { TemporaryFile } from '../entities/temporary-file.entity';
+import { MediaFile } from '../entities/media-file.entity';
 import { FilesRepository } from '../files.repository';
 import { FilesService } from '../files.service';
 
 export function cleanupFiles(db: DataSource): Promise<number> {
-  const repository = new FilesRepository(db.getRepository(TemporaryFile));
+  const repository = new FilesRepository(db.getRepository(MediaFile));
   return new FilesService(repository, db).deleteExpired();
 }
 

@@ -8,11 +8,9 @@ export class MediaFiles1798600000000 implements MigrationInterface {
         "ownerId" uuid REFERENCES "user" ("id") ON DELETE SET NULL,
         "contentType" text NOT NULL,
         "path" text NOT NULL UNIQUE,
-        "expiresAt" timestamptz NOT NULL,
-        "attachment" text UNIQUE
+        "expiresAt" timestamptz NOT NULL
       );
-      CREATE INDEX "media_file_expiry_idx" ON "media_file" ("expiresAt")
-        WHERE "attachment" IS NULL;
+      CREATE INDEX "media_file_expiry_idx" ON "media_file" ("expiresAt");
     `);
   }
 

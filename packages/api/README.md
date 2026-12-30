@@ -57,9 +57,8 @@ PostgreSQL environment on exit. See the [API test rules](../../docs/rules/tests.
 
 ## File uploads
 
-Apply the `TemporaryFiles` migration before starting the API. It preserves pending
-uploads. If any `media_file` rows have an attachment, migrate those files and their
-references to static paths first. The migration stops to protect them from expiry.
+Apply the `MediaFiles` migration before starting the API. The `media_file` table
+stores only temporary uploads.
 
 1. Send one `file` to `POST /files` as `multipart/form-data` with a Bearer token
    for a user or administrator. The API accepts any file without a size limit,
@@ -75,7 +74,7 @@ references to static paths first. The migration stops to protect them from expir
 
 Only `uploads/` is served publicly. Public names are generated independently of the
 upload ID. Declared JPEG, PNG, GIF, WebP and AVIF types get image extensions.
-Other files and older extensionless uploads use `.bin`.
+Other files use `.bin`.
 
 Run `pnpm --filter api files:cleanup` with the API database environment configured
 to remove expired uploads. In the production API container, run

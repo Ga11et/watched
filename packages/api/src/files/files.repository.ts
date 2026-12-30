@@ -1,17 +1,17 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, LessThanOrEqual, Repository } from 'typeorm';
-import { TemporaryFile } from './entities/temporary-file.entity';
+import { MediaFile } from './entities/media-file.entity';
 
 @Injectable()
 export class FilesRepository {
   constructor(
-    @InjectRepository(TemporaryFile)
-    private readonly files: Repository<TemporaryFile>,
+    @InjectRepository(MediaFile)
+    private readonly files: Repository<MediaFile>,
   ) {}
 
   async upload(
-    input: Pick<TemporaryFile, 'ownerId' | 'path' | 'expiresAt'>,
+    input: Pick<MediaFile, 'ownerId' | 'path' | 'contentType' | 'expiresAt'>,
   ): Promise<string> {
     const file = await this.files.save(this.files.create(input));
     return file.id;
@@ -21,8 +21,8 @@ export class FilesRepository {
     id: string,
     ownerId: string,
     manager: EntityManager,
-  ): Promise<TemporaryFile | null> {
-    return manager.findOne(TemporaryFile, {
+  ): Promise<MediaFile | null> {
+    return manager.findOne(MediaFile, {
       where: { id, ownerId },
       lock: { mode: 'pessimistic_write' },
     });
@@ -30,8 +30,8 @@ export class FilesRepository {
 
   lockExpired(
     manager: EntityManager,
-  ): Promise<Pick<TemporaryFile, 'id' | 'path'>[]> {
-    return manager.find(TemporaryFile, {
+  ): Promise<Pick<MediaFile, 'id' | 'path'>[]> {
+    return manager.find(MediaFile, {
       select: { id: true, path: true },
       where: {
         expiresAt: LessThanOrEqual(new Date()),
@@ -41,6 +41,6 @@ export class FilesRepository {
   }
 
   async remove(id: string, manager: EntityManager): Promise<void> {
-    await manager.delete(TemporaryFile, id);
+    await manager.delete(MediaFile, id);
   }
 }

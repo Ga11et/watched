@@ -24,8 +24,6 @@ import {
   ApiUnsupportedMediaTypeResponse,
 } from '@nestjs/swagger';
 import type { Request } from 'express';
-import { diskStorage } from 'multer';
-import { randomUUID } from 'node:crypto';
 import type { AuthUser } from '../auth/auth.types';
 import { ApiErrorDto } from '../common/dto/response/api-error.dto';
 import { UploadFileDto } from './dto/body/upload-file.dto';
@@ -35,15 +33,6 @@ import { canUploadFile } from './files.policy';
 import { FilesService } from './files.service';
 
 type UploadRequest = Request & { user: AuthUser };
-
-// В публичное имя попадают только расширения растровых изображений.
-const extensions = new Map([
-  ['image/jpeg', '.jpg'],
-  ['image/png', '.png'],
-  ['image/gif', '.gif'],
-  ['image/webp', '.webp'],
-  ['image/avif', '.avif'],
-]);
 
 // Проверяем роль до записи файла на диск.
 const uploadAccess: CanActivate = {
@@ -67,12 +56,7 @@ export class FilesController {
   @UseGuards(uploadAccess)
   @UseInterceptors(
     FileInterceptor('file', {
-      storage: diskStorage({
-        destination: PRIVATE_UPLOADS_DIRECTORY,
-        filename: (_request, file, done) => {
-          done(null, randomUUID() + (extensions.get(file.mimetype) ?? '.bin'));
-        },
-      }),
+      dest: PRIVATE_UPLOADS_DIRECTORY,
       limits: { files: 1, fields: 0 },
     }),
   )
