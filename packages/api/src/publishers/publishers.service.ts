@@ -1,196 +1,110 @@
-import {
-  Injectable,
-  NotFoundException,
-  UnprocessableEntityException,
-} from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import * as fs from 'fs';
-import * as path from 'path';
-import { Publisher } from './entities/publisher.entity';
-import { CreatePublisherDto } from './dto/create-publisher.dto';
-import { UpdatePublisherDto } from './dto/update-publisher.dto';
-import { Game } from '../games/entities/game.entity';
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
+import { copyFile, mkdir, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { EntityManager } from 'typeorm';
 import { isUuid } from '../common/utils/uuid.util';
+import type { UploadedFile } from '../files/files.types';
+import { toPublisherGameDto } from '../games/games.mapper';
+import { PublishersRepository } from './publishers.repository';
+import type { ListPublishersQueryDto } from './dto/query/list-publishers-query.dto';
+import type { PublisherDetailsDto } from './dto/response/publisher-details.dto';
+import type { PublisherDto } from './dto/response/publisher.dto';
+import type { PublisherStatsDto } from './dto/response/publisher-stats.dto';
+import type { Publisher } from './entities/publisher.entity';
+
+// В публичное имя попадают только расширения растровых изображений.
+const extensions = new Map([
+  ['image/jpeg', '.jpg'],
+  ['image/png', '.png'],
+  ['image/gif', '.gif'],
+  ['image/webp', '.webp'],
+  ['image/avif', '.avif'],
+]);
 
 @Injectable()
 export class PublishersService {
-  private readonly uploadPath = path.join(
-    process.cwd(),
-    'uploads',
-    'publishers',
-  );
+  constructor(private readonly publishers: PublishersRepository) {}
 
-  constructor(
-    @InjectRepository(Publisher)
-    private publishersRepository: Repository<Publisher>,
-    @InjectRepository(Game)
-    private gamesRepository: Repository<Game>,
-  ) {
-    if (!fs.existsSync(this.uploadPath)) {
-      fs.mkdirSync(this.uploadPath, { recursive: true });
-    }
+  private toPublisherDto(publisher: Publisher): PublisherDto {
+    return {
+      id: publisher.id,
+      fullName: publisher.fullName,
+      photo: publisher.photo,
+      comment: publisher.comment,
+      createdAt: publisher.createdAt.toISOString(),
+      updatedAt: publisher.updatedAt.toISOString(),
+    };
   }
 
-  async create(
-    createPublisherDto: CreatePublisherDto,
-    photo?: Express.Multer.File,
-  ): Promise<Publisher> {
-    if (!createPublisherDto.fullName?.trim()) {
-      throw new UnprocessableEntityException({
-        message: 'Произошла ошибка при создании издателя',
-        violations: { fullName: 'Название издателя обязательно' },
-      });
-    }
-
-    let photoPath: string | null = null;
-
-    if (photo) {
-      const fileName = `${Date.now()}-${photo.originalname}`;
-      const filePath = path.join(this.uploadPath, fileName);
-      fs.writeFileSync(filePath, photo.buffer);
-      photoPath = `/uploads/publishers/${fileName}`;
-    }
-
-    const publisher = this.publishersRepository.create({
-      ...createPublisherDto,
-      photo: photoPath,
-    });
-
-    return this.publishersRepository.save(publisher);
+  async findAll(query: ListPublishersQueryDto): Promise<PublisherDto[]> {
+    const publishers = await this.publishers.findAll(query);
+    return publishers.map((publisher) => this.toPublisherDto(publisher));
   }
 
-  async findAll(
-    sortBy?: string,
-    sortOrder?: 'ASC' | 'DESC',
-    limit?: string,
-  ): Promise<Publisher[]> {
-    const queryBuilder =
-      this.publishersRepository.createQueryBuilder('publisher');
-
-    if (sortBy) {
-      const validSortFields = ['fullName', 'createdAt'];
-      if (validSortFields.includes(sortBy)) {
-        queryBuilder.orderBy(`publisher.${sortBy}`, sortOrder || 'ASC');
-      }
-    } else {
-      queryBuilder.orderBy('publisher.fullName', 'ASC');
-    }
-
-    if (limit) {
-      const limitNum = parseInt(limit, 10);
-      if (!isNaN(limitNum) && limitNum > 0) {
-        queryBuilder.limit(limitNum);
-      }
-    }
-
-    return queryBuilder.getMany();
+  async getStats(): Promise<PublisherStatsDto> {
+    return { total: await this.publishers.count() };
   }
 
-  async findOne(id: string): Promise<Publisher> {
-    if (!isUuid(id)) {
-      throw new NotFoundException(`Издатель с ID ${id} не найден`);
-    }
-
-    const publisher = await this.publishersRepository.findOne({
-      where: { id },
-      relations: {
-        games: true,
-      },
-    });
-
+  async findOne(
+    id: string,
+    manager?: EntityManager,
+  ): Promise<PublisherDetailsDto> {
+    const publisher = isUuid(id)
+      ? await this.publishers.findById(id, manager)
+      : null;
     if (!publisher) {
       throw new NotFoundException(`Издатель с ID ${id} не найден`);
     }
+    if (!publisher.games) throw new Error('Не загружены игры издателя');
 
-    return publisher;
-  }
-
-  async update(
-    id: string,
-    updatePublisherDto: UpdatePublisherDto,
-    photo?: Express.Multer.File,
-  ): Promise<Publisher> {
-    if (
-      updatePublisherDto.fullName !== undefined &&
-      !updatePublisherDto.fullName?.trim()
-    ) {
-      throw new UnprocessableEntityException({
-        message: 'Произошла ошибка при обновлении издателя',
-        violations: { fullName: 'Название издателя не может быть пустым' },
-      });
-    }
-
-    const publisher = await this.findOne(id);
-
-    if (publisher.photo && (updatePublisherDto.removePhoto || photo)) {
-      const oldPhotoPath = path.join(process.cwd(), publisher.photo);
-      if (fs.existsSync(oldPhotoPath)) {
-        fs.unlinkSync(oldPhotoPath);
-      }
-      publisher.photo = null;
-    }
-
-    if (photo) {
-      const fileName = `${Date.now()}-${photo.originalname}`;
-      const filePath = path.join(this.uploadPath, fileName);
-      fs.writeFileSync(filePath, photo.buffer);
-      publisher.photo = `/uploads/publishers/${fileName}`;
-    }
-
-    const updatedPublisher = {
-      ...publisher,
-      ...updatePublisherDto,
-      photo: publisher.photo,
-      updatedAt: new Date(),
+    return {
+      ...this.toPublisherDto(publisher),
+      games: publisher.games.map(toPublisherGameDto),
     };
-
-    return this.publishersRepository.save(updatedPublisher);
   }
 
-  async remove(id: string): Promise<void> {
-    const publisher = await this.findOne(id);
+  async findByIdForUpdate(
+    id: string,
+    manager: EntityManager,
+  ): Promise<Publisher | null> {
+    if (!isUuid(id)) return null;
+    return this.publishers.findByIdForUpdate(id, manager);
+  }
 
-    if (publisher.photo) {
-      const photoPath = path.join(process.cwd(), publisher.photo);
-      if (fs.existsSync(photoPath)) {
-        fs.unlinkSync(photoPath);
-      }
+  async save(
+    publisher: Publisher,
+    manager: EntityManager,
+  ): Promise<PublisherDetailsDto> {
+    // Игры загружаем только для ответа, чтобы save не менял связи.
+    const saved = await this.publishers.save(publisher, manager);
+    return this.findOne(saved.id, manager);
+  }
+
+  remove(id: string, manager: EntityManager): Promise<void> {
+    return this.publishers.remove(id, manager);
+  }
+
+  async savePhoto({ path, contentType }: UploadedFile): Promise<string> {
+    const name = randomUUID() + (extensions.get(contentType) ?? '.bin');
+    const folder = join('uploads', 'publishers');
+    await mkdir(folder, { recursive: true });
+    await copyFile(path, join(folder, name), constants.COPYFILE_EXCL);
+    return `/uploads/publishers/${name}`;
+  }
+
+  async removePhoto(photo: string): Promise<void> {
+    if (!photo) {
+      throw new TypeError('Не указан путь к удаляемому логотипу издателя.');
     }
 
-    const gamesWithPublisher = await this.gamesRepository
-      .createQueryBuilder('game')
-      .leftJoinAndSelect('game.publishers', 'publisher')
-      .where('publisher.id = :publisherId', { publisherId: id })
-      .getMany();
-
-    for (const game of gamesWithPublisher) {
-      game.publishers = game.publishers.filter(
-        (linkedPublisher) => linkedPublisher.id !== id,
+    const name = /^\/uploads\/publishers\/([^/\\]+)$/.exec(photo)?.[1];
+    if (!name || name === '.' || name === '..') {
+      throw new Error(
+        `Недопустимый путь к логотипу издателя ${JSON.stringify(photo)}. Ожидается путь вида /uploads/publishers/<имя файла>.`,
       );
     }
-
-    if (gamesWithPublisher.length > 0) {
-      await this.gamesRepository.save(gamesWithPublisher);
-    }
-
-    await this.publishersRepository.delete(id);
-  }
-
-  async getStats(): Promise<{ total: number }> {
-    const total = await this.publishersRepository.count();
-
-    return { total };
-  }
-
-  async searchByName(query: string): Promise<Publisher[]> {
-    return this.publishersRepository
-      .createQueryBuilder('publisher')
-      .where('LOWER(publisher.fullName) LIKE LOWER(:query)', {
-        query: `%${query}%`,
-      })
-      .orderBy('publisher.fullName', 'ASC')
-      .limit(10)
-      .getMany();
+    await rm(join('uploads', 'publishers', name), { force: true });
   }
 }
