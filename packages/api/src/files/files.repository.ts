@@ -1,7 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, LessThanOrEqual, Repository } from 'typeorm';
+import { EntityManager, LessThanOrEqual, MoreThan, Repository } from 'typeorm';
 import { MediaFile } from './entities/media-file.entity';
+import type { TakeUploadInput } from './files.types';
 
 @Injectable()
 export class FilesRepository {
@@ -17,15 +18,20 @@ export class FilesRepository {
     return file.id;
   }
 
-  lockUpload(
-    id: string,
-    ownerId: string,
+  findById(id: string, manager: EntityManager): Promise<MediaFile | null> {
+    return manager.findOneBy(MediaFile, { id });
+  }
+
+  async remove(
+    { fileId, ownerId }: TakeUploadInput,
     manager: EntityManager,
-  ): Promise<MediaFile | null> {
-    return manager.findOne(MediaFile, {
-      where: { id, ownerId },
-      lock: { mode: 'pessimistic_write' },
+  ): Promise<boolean> {
+    const result = await manager.delete(MediaFile, {
+      id: fileId,
+      ownerId,
+      expiresAt: MoreThan(new Date()),
     });
+    return result.affected === 1;
   }
 
   lockExpired(
@@ -40,7 +46,7 @@ export class FilesRepository {
     });
   }
 
-  async remove(id: string, manager: EntityManager): Promise<void> {
+  async removeExpired(id: string, manager: EntityManager): Promise<void> {
     await manager.delete(MediaFile, id);
   }
 }

@@ -64,17 +64,16 @@ stores only temporary uploads.
    for a user or administrator. The API accepts any file without a size limit,
    format check, decoding or conversion. The response contains `id` and `expiresAt`.
    The original stays in `private-uploads/`. There is no download route by ID.
-2. Within 24 hours, call `FilesService.withUpload({ fileId, ownerId, directory }, save)`
-   from the consuming action. Pass the acting user's ID and a server-defined directory.
-   Save the returned public path using the transaction manager in `save(manager, path)`.
-   Throw on failure. A missing, foreign, expired or consumed ID returns `null`.
-3. On commit the temporary row disappears and the service removes the original.
-   On rollback it removes the new copy and the original remains available for retry.
-   After commit the consuming module removes any previous file once it is unused.
-
-Only `uploads/` is served publicly. Public names are generated independently of the
-upload ID. Declared JPEG, PNG, GIF, WebP and AVIF types get image extensions.
-Other files use `.bin`.
+2. Within 24 hours, the consuming action calls `FilesService.take({ fileId, ownerId }, manager)`
+   inside its transaction. The service reads the upload without locking it and deletes
+   the row only if the owner matches and the upload is still valid. Only the request
+   that deleted one row receives the private path and declared content type.
+   A missing, foreign, expired or consumed ID returns `null`. In that case the
+   action must abort the transaction.
+3. The consuming module copies the file and saves its public path in the same transaction.
+   On rollback, remove the new copy. The temporary row and original remain available for retry.
+   After commit, call `FilesService.removeFile(upload)` to delete the private original
+   and remove the previous public file if it is unused.
 
 Run `pnpm --filter api files:cleanup` with the API database environment configured
 to remove expired uploads. In the production API container, run

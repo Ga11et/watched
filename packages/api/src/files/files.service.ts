@@ -3,25 +3,17 @@ import {
   Logger,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
-import { copyFile, mkdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import { DataSource, type EntityManager } from 'typeorm';
 import { isUuid } from '../common/utils/uuid.util';
 import type { UploadedFileDto } from './dto/response/uploaded-file.dto';
-import { UPLOAD_LIFETIME_MS } from './files.constants';
+import {
+  PRIVATE_UPLOADS_DIRECTORY,
+  UPLOAD_LIFETIME_MS,
+} from './files.constants';
 import { FilesRepository } from './files.repository';
-import type { UseUploadInput } from './files.types';
-
-// В публичное имя попадают только расширения растровых изображений.
-const extensions = new Map([
-  ['image/jpeg', '.jpg'],
-  ['image/png', '.png'],
-  ['image/gif', '.gif'],
-  ['image/webp', '.webp'],
-  ['image/avif', '.avif'],
-]);
+import type { TakeUploadInput, UploadedFile } from './files.types';
 
 @Injectable()
 export class FilesService {
@@ -56,71 +48,28 @@ export class FilesService {
     }
   }
 
-  // Оригинал нужен до подтверждения транзакции, чтобы при откате можно было повторить запрос.
-  async withUpload<T>(
-    { fileId, ownerId, directory }: UseUploadInput,
-    save: (manager: EntityManager, path: string) => Promise<T>,
-  ): Promise<T | null> {
-    if (!isUuid(fileId)) return null;
-    if (!/^[a-z0-9-]+$/.test(directory)) {
-      throw new Error('Недопустимый каталог загрузки');
-    }
-    let copy: string | undefined;
-    let result: { saved: T; original: string } | null;
-    try {
-      result = await this.db.transaction(async (manager) => {
-        const file = await this.files.lockUpload(fileId, ownerId, manager);
-        if (!file || file.expiresAt.getTime() <= Date.now()) return null;
+  async take(
+    input: TakeUploadInput,
+    manager: EntityManager,
+  ): Promise<UploadedFile | null> {
+    if (!isUuid(input.fileId)) return null;
+    const file = await this.files.findById(input.fileId, manager);
+    if (!file || file.ownerId !== input.ownerId) return null;
 
-        const name = await this.copyUpload(
-          file.path,
-          file.contentType,
-          directory,
-        );
-        if (!name) return null;
-        copy = join('uploads', directory, name);
-        await this.files.remove(fileId, manager);
-        const saved = await save(manager, `/uploads/${directory}/${name}`);
-        return { saved, original: file.path };
-      });
-    } catch (error: unknown) {
-      if (copy) await this.removeFile(copy);
-      throw error;
-    }
-    if (!result) return null;
-    await this.removeFile(result.original);
-    return result.saved;
+    // Оба запроса могут прочитать запись, но удалить её сможет только один.
+    const removed = await this.files.remove(input, manager);
+    // Пока DELETE ждал завершения другой транзакции, срок мог истечь.
+    if (!removed || file.expiresAt.getTime() <= Date.now()) return null;
+    return { path: file.path, contentType: file.contentType };
   }
 
-  private async copyUpload(
-    path: string,
-    contentType: string,
-    directory: string,
-  ): Promise<string | null> {
-    const name = randomUUID() + (extensions.get(contentType) ?? '.bin');
-    const folder = join('uploads', directory);
-    await mkdir(folder, { recursive: true });
-    try {
-      await copyFile(path, join(folder, name), constants.COPYFILE_EXCL);
-      return name;
-    } catch (error: unknown) {
-      if (
-        error &&
-        typeof error === 'object' &&
-        'code' in error &&
-        error.code === 'ENOENT'
-      )
-        return null;
-      throw error;
-    }
-  }
-
-  private async removeFile(path: string): Promise<void> {
+  async removeFile({ path }: UploadedFile): Promise<void> {
+    if (dirname(path) !== PRIVATE_UPLOADS_DIRECTORY) return;
     try {
       await rm(path, { force: true });
     } catch (error: unknown) {
       this.logger.warn(
-        'Не удалось удалить файл после завершения транзакции',
+        'Не удалось удалить временный файл после коммита',
         error,
       );
     }
@@ -131,7 +80,7 @@ export class FilesService {
       const expired = await this.files.lockExpired(manager);
       for (const file of expired) {
         await rm(file.path, { force: true });
-        await this.files.remove(file.id, manager);
+        await this.files.removeExpired(file.id, manager);
       }
       return expired.length;
     });
