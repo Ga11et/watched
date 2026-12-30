@@ -1,5 +1,5 @@
 import { NestFactory } from '@nestjs/core';
-import { configureHttp } from './app.setup';
+import { configureHttp, httpOptions } from './app.setup';
 import { AppModule } from './app.module';
 import { requireMigrations } from './database/require-migrations';
 
@@ -27,7 +27,7 @@ async function bootstrap() {
     isProduction ? 'pnpm prod:migrate' : 'pnpm dev:migrate',
   );
 
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create(AppModule, httpOptions);
 
   configureHttp(app);
 

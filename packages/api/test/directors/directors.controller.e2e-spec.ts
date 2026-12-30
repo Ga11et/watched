@@ -138,23 +138,23 @@ describe('DirectorsController (e2e)', () => {
     {
       reason: 'неизвестное поле',
       fields: { extra: 'лишнее' },
-      error: validation('property', 'property extra should not exist'),
+      error: validation('extra', 'property extra should not exist'),
     },
     {
       reason: 'идентификатор в теле',
       fields: { id: MISSING_ID },
-      error: validation('property', 'property id should not exist'),
+      error: validation('id', 'property id should not exist'),
     },
     {
       reason: 'путь к фото в JSON',
       fields: { photo: '/uploads/directors/other.png' },
-      error: validation('property', 'property photo should not exist'),
+      error: validation('photo', 'property photo should not exist'),
     },
     {
       reason: 'обратную связь с фильмами в теле',
       fields: { moviesManyToMany: [{ id: sharedId }] },
       error: validation(
-        'property',
+        'moviesManyToMany',
         'property moviesManyToMany should not exist',
       ),
     },

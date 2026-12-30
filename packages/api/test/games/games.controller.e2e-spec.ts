@@ -58,7 +58,6 @@ function invalid(field: string, violation: string, message = violation) {
   return { status: 422, message, violations: { [field]: violation } };
 }
 
-// Для сообщений валидатора фильтр берёт первое слово в качестве ключа.
 const invalidFields = [
   {
     reason: 'число в поле названия',
@@ -76,22 +75,22 @@ const invalidFields = [
   {
     reason: 'невалидный UUID издателя',
     fields: { publisherIds: ['invalid'] },
-    error: invalid('each', 'each value in publisherIds must be a UUID'),
+    error: invalid('publisherIds', 'each value in publisherIds must be a UUID'),
   },
   {
     reason: 'невалидный UUID разработчика',
     fields: { developerIds: ['invalid'] },
-    error: invalid('each', 'each value in developerIds must be a UUID'),
+    error: invalid('developerIds', 'each value in developerIds must be a UUID'),
   },
   {
     reason: 'неизвестное поле',
     fields: { extra: true },
-    error: invalid('property', 'property extra should not exist'),
+    error: invalid('extra', 'property extra should not exist'),
   },
   {
     reason: 'переданный в теле идентификатор игры',
     fields: { id: MISSING_ID },
-    error: invalid('property', 'property id should not exist'),
+    error: invalid('id', 'property id should not exist'),
   },
 ];
 

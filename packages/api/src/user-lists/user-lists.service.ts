@@ -85,11 +85,7 @@ export class UserListsService {
     const now = new Date();
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
 
-    const [total, thisMonth, avgRatingResult]: [
-      number,
-      number,
-      { avgRating: string | null }[],
-    ] = await Promise.all([
+    const [total, thisMonth, avgRatingResult] = await Promise.all([
       this.userBooksRepository.count({ where: { userId } }),
       this.userBooksRepository.count({
         where: { userId, readAt: MoreThanOrEqual(startOfMonth) },
@@ -99,7 +95,7 @@ export class UserListsService {
         .select('AVG(ub.rating)', 'avgRating')
         .where('ub.userId = :userId', { userId })
         .andWhere('ub.rating IS NOT NULL')
-        .getRawMany(),
+        .getRawMany<{ avgRating: string | null }>(),
     ]);
 
     const avg = avgRatingResult[0]?.avgRating;
@@ -281,11 +277,7 @@ export class UserListsService {
     const now = new Date();
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
 
-    const [total, thisMonth, avgRatingResult]: [
-      number,
-      number,
-      { avgRating: string | null }[],
-    ] = await Promise.all([
+    const [total, thisMonth, avgRatingResult] = await Promise.all([
       this.userMoviesRepository.count({ where: { userId } }),
       this.userMoviesRepository.count({
         where: { userId, watchedAt: MoreThanOrEqual(startOfMonth) },
@@ -295,7 +287,7 @@ export class UserListsService {
         .select('AVG(um.rating)', 'avgRating')
         .where('um.userId = :userId', { userId })
         .andWhere('um.rating IS NOT NULL')
-        .getRawMany(),
+        .getRawMany<{ avgRating: string | null }>(),
     ]);
 
     const avg = avgRatingResult[0]?.avgRating;

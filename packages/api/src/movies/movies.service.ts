@@ -113,7 +113,7 @@ export class MoviesService {
 
     const movie = await this.moviesRepository.findOne({
       where: { id },
-      relations: ['directors'],
+      relations: { directors: true },
     });
     if (!movie) {
       throw new NotFoundException(`Фильм с ID ${id} не найден`);

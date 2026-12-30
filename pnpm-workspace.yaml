@@ -9,3 +9,9 @@ allowBuilds:
   esbuild: true
   unrs-resolver: true
   vue-demi: false
+
+minimumReleaseAgeExclude:
+  - '@nestjs/common@12.8.0'
+  - '@nestjs/core@12.8.0'
+  - '@nestjs/platform-express@12.8.0'
+  - '@nestjs/testing@12.8.0'

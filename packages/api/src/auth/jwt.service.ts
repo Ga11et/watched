@@ -48,12 +48,12 @@ export class JwtService {
       });
 
       return decoded as JwtPayload;
-    } catch (error) {
+    } catch (error: unknown) {
       if (error instanceof TokenExpiredError) {
-        throw new Error('Token expired');
+        throw new Error('Token expired', { cause: error });
       }
 
-      throw new Error('Invalid token');
+      throw new Error('Invalid token', { cause: error });
     }
   }
 

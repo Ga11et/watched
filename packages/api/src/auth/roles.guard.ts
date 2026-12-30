@@ -80,12 +80,12 @@ export class RolesGuard implements CanActivate {
       return true;
     }
 
-    let resource: OwnableEntity | null = null;
+    let resource: OwnableEntity | null;
 
     try {
       resource = await repository.findOne({
         where: { id: resourceId },
-        select: ['id', 'userId'],
+        select: { id: true, userId: true },
       });
     } catch (error: unknown) {
       if (this.isInvalidUuidQueryError(error)) {
@@ -108,19 +108,19 @@ export class RolesGuard implements CanActivate {
 
   private resolveRepository(path: string): Repository<OwnableEntity> | null {
     if (path.startsWith('/user-books')) {
-      return this.userBooksRepository as unknown as Repository<OwnableEntity>;
+      return this.userBooksRepository;
     }
 
     if (path.startsWith('/user-movies')) {
-      return this.userMoviesRepository as unknown as Repository<OwnableEntity>;
+      return this.userMoviesRepository;
     }
 
     if (path.startsWith('/user-series')) {
-      return this.userSeriesRepository as unknown as Repository<OwnableEntity>;
+      return this.userSeriesRepository;
     }
 
     if (path.startsWith('/user-games')) {
-      return this.userGamesRepository as unknown as Repository<OwnableEntity>;
+      return this.userGamesRepository;
     }
 
     return null;

@@ -1,5 +1,6 @@
 import {
   ArgumentsHost,
+  BadRequestException,
   Catch,
   ExceptionFilter,
   HttpException,
@@ -18,9 +19,17 @@ export class ApiExceptionFilter implements ExceptionFilter {
       const status = exception.getStatus();
       const payload = exception.getResponse();
 
-      const message = this.resolveMessage(payload);
-      const violations = this.resolveViolations(payload, request);
-
+      const violations = this.resolveViolations(payload);
+      const rawMessage = this.resolveMessage(payload, violations);
+      // Сохраняем текст ошибки API после изменения сообщения в Multer.
+      const message =
+        exception instanceof BadRequestException &&
+        request.is('multipart/form-data')
+          ? rawMessage.replace(
+              /^Unexpected file field(?= - |$)/,
+              'Unexpected field',
+            )
+          : rawMessage;
       response.status(status).json({
         status,
         message,
@@ -36,12 +45,15 @@ export class ApiExceptionFilter implements ExceptionFilter {
     });
   }
 
-  private resolveMessage(payload: string | object): string {
+  private resolveMessage(
+    payload: string | object,
+    violations: Record<string, string>,
+  ): string {
     if (typeof payload === 'string') {
       return payload;
     }
 
-    const message = (payload as { message?: unknown }).message;
+    const message = 'message' in payload ? payload.message : undefined;
 
     if (Array.isArray(message)) {
       return message.length > 0 ? String(message[0]) : 'Validation failed';
@@ -51,67 +63,35 @@ export class ApiExceptionFilter implements ExceptionFilter {
       return message;
     }
 
-    return 'Request failed';
+    return Object.values(violations)[0] ?? 'Request failed';
   }
 
-  private resolveViolations(
-    payload: string | object,
-    request: Request,
-  ): Record<string, string> {
-    if (typeof payload !== 'string') {
-      const directViolations = (payload as { violations?: unknown }).violations;
-
-      if (
-        directViolations !== null &&
-        typeof directViolations === 'object' &&
-        !Array.isArray(directViolations)
-      ) {
-        return Object.fromEntries(
-          Object.entries(directViolations).filter(
-            (entry): entry is [string, string] => typeof entry[1] === 'string',
-          ),
-        );
-      }
-
-      const message = (payload as { message?: unknown }).message;
-      if (Array.isArray(message)) {
-        const violations = new Map<string, string>();
-        for (const entry of message) {
-          const text = String(entry);
-          const field = this.resolveMessageField(text);
-          if (!violations.has(field)) {
-            violations.set(field, text);
-          }
-        }
-        return Object.fromEntries(violations);
-      }
-
-      if (this.isUuidValidationMessage(message)) {
-        return { [this.resolveUuidField(request)]: String(message) };
-      }
+  private resolveViolations(payload: string | object): Record<string, string> {
+    if (typeof payload === 'string') {
+      return {};
     }
 
-    return {};
-  }
-
-  private resolveMessageField(message: string): string {
-    const parts = message.trim().split(/\s+/);
-    const candidateField = parts[0] || 'request';
-
-    return /^[a-zA-Z][a-zA-Z0-9_]*$/.test(candidateField)
-      ? candidateField
-      : 'request';
-  }
-
-  private isUuidValidationMessage(message: unknown): boolean {
-    return typeof message === 'string' && message.includes('uuid is expected');
-  }
-
-  private resolveUuidField(request: Request): string {
-    if (request?.params && typeof request.params.id === 'string') {
-      return 'id';
+    const direct = 'violations' in payload ? payload.violations : undefined;
+    if (direct && typeof direct === 'object' && !Array.isArray(direct)) {
+      return Object.fromEntries(
+        Object.entries(direct).filter(
+          (entry): entry is [string, string] => typeof entry[1] === 'string',
+        ),
+      );
     }
 
-    return 'request';
+    // В формате grouped Nest передаёт массив сообщений для каждого поля.
+    const grouped = 'message' in payload ? payload.message : undefined;
+    if (!grouped || typeof grouped !== 'object' || Array.isArray(grouped)) {
+      return {};
+    }
+
+    const violations = new Map<string, string>();
+    for (const [field, messages] of Object.entries(grouped)) {
+      if (Array.isArray(messages) && typeof messages[0] === 'string') {
+        violations.set(field, messages[0]);
+      }
+    }
+    return Object.fromEntries(violations);
   }
 }

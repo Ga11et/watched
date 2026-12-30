@@ -6,6 +6,7 @@ export class ApplicationValidationPipe extends ValidationPipe {
       transform: true,
       whitelist: true,
       forbidNonWhitelisted: true,
+      errorFormat: 'grouped',
       errorHttpStatusCode: HttpStatus.UNPROCESSABLE_ENTITY,
     });
   }

@@ -202,7 +202,6 @@ describe('BooksController (e2e)', () => {
   }));
 
   const invalidFields = [
-    // Фильтр ошибок DTO берёт ключ нарушения из первого слова сообщения.
     {
       reason: 'нестроковое название',
       fields: { title: 23 },
@@ -211,17 +210,17 @@ describe('BooksController (e2e)', () => {
     {
       reason: 'неизвестное поле',
       fields: { extra: 'лишнее' },
-      error: validation('property', 'property extra should not exist'),
+      error: validation('extra', 'property extra should not exist'),
     },
     {
       reason: 'повторяющийся идентификатор автора',
       fields: { authorIds: [frank.id, frank.id] },
-      error: validation('All', "All authorIds's elements must be unique"),
+      error: validation('authorIds', "All authorIds's elements must be unique"),
     },
     {
       reason: 'некорректный UUID автора',
       fields: { authorIds: ['not-a-uuid'] },
-      error: validation('each', 'each value in authorIds must be a UUID'),
+      error: validation('authorIds', 'each value in authorIds must be a UUID'),
     },
     {
       reason: 'отсутствующего автора среди существующих',

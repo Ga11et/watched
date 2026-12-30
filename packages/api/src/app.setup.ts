@@ -1,6 +1,10 @@
-import type { INestApplication } from '@nestjs/common';
+import type { INestApplication, NestApplicationOptions } from '@nestjs/common';
 import { ApplicationValidationPipe } from './common/application-validation.pipe';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+
+export const httpOptions = {
+  routeConflictPolicy: { duplicate: 'error', shadow: 'warn' },
+} satisfies NestApplicationOptions;
 
 export function configureHttp(app: INestApplication): void {
   // Enable global validation
