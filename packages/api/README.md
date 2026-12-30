@@ -46,16 +46,14 @@ $ npm run start:prod
 
 ## Run tests
 
+Run the API E2E suite from the repository root with Docker Compose available.
+
 ```bash
-# unit tests
-$ npm run test
-
-# e2e tests
-$ npm run test:e2e
-
-# test coverage
-$ npm run test:cov
+pnpm test
 ```
+
+The command runs only `test/**/*.e2e-spec.ts` in Docker and removes the temporary
+PostgreSQL environment on exit. See the [API test rules](../../docs/rules/tests.md).
 
 ## Deployment
 

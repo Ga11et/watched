@@ -1,7 +1,6 @@
 /**
- * Ошибка запроса к API по контракту `{ status, message, violations }`: `violations` описывают
- * только ошибки полей, ошибка без поля приходит с пустым `violations`. Модули бэкенда с другим
- * форматом нужно исправлять под этот контракт, см. docs/rules/api-errors.md.
+ * Ошибка запроса к API по контракту из docs/rules/api-contracts.md#ошибки-api.
+ * В `violations` попадают только ошибки полей. Для общей ошибки словарь пуст.
  */
 export interface RequestError {
   /** HTTP-статус ответа; `null`, если ответа нет. */

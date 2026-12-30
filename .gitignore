@@ -24,6 +24,7 @@ pnpm-debug.log*
 .idea/
 .vscode/
 .devin/
+.bb/
 *.suo
 *.ntvs*
 *.njsproj

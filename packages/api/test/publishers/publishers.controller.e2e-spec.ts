@@ -1,648 +1,755 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment */
-/* eslint-disable @typescript-eslint/no-unsafe-argument */
-/* eslint-disable @typescript-eslint/no-unsafe-member-access */
-import {
-  INestApplication,
-  MiddlewareConsumer,
-  Module,
-  NestModule,
-  RequestMethod,
-  ValidationPipe,
-} from '@nestjs/common';
-import { Test, TestingModule } from '@nestjs/testing';
-import { TypeOrmModule, getRepositoryToken } from '@nestjs/typeorm';
 import request from 'supertest';
-import { App } from 'supertest/types';
-import { DataSource, Repository } from 'typeorm';
-import { AdminMiddleware } from '../../src/auth/admin.middleware';
-import { ApiExceptionFilter } from '../../src/auth/api-exception.filter';
-import { AuthMiddleware } from '../../src/auth/auth.middleware';
-import { AuthModule } from '../../src/auth/auth.module';
-import { JwtService } from '../../src/auth/jwt.service';
-import { AuthorsModule } from '../../src/authors/authors.module';
-import { BooksModule } from '../../src/books/books.module';
-import { ApplicationValidationPipe } from '../../src/common/application-validation.pipe';
-import { DevelopersModule } from '../../src/developers/developers.module';
-import { DirectorsModule } from '../../src/directors/directors.module';
-import { GamesModule } from '../../src/games/games.module';
-import { MoviesModule } from '../../src/movies/movies.module';
-import { PublishersModule } from '../../src/publishers/publishers.module';
-import { SeriesModule } from '../../src/series/series.module';
-import { UserListsModule } from '../../src/user-lists/user-lists.module';
-import { User, UserRole } from '../../src/users/entities/user.entity';
-import { UsersModule } from '../../src/users/users.module';
-import { Publisher } from '../../src/publishers/entities/publisher.entity';
 import { Game } from '../../src/games/entities/game.entity';
-import { Developer } from '../../src/developers/entities/developer.entity';
-import { Book } from '../../src/books/entities/book.entity';
-import { Author } from '../../src/authors/entities/author.entity';
-import { GuestAccount1793042069400 } from '../../src/database/migrations/1793042069400-GuestAccount';
+import { Publisher } from '../../src/publishers/entities/publisher.entity';
+import { User, UserRole } from '../../src/users/entities/user.entity';
+import {
+  type Actors,
+  createActor,
+  createActors,
+  expiredToken,
+  MISSING_ID,
+  PNG_IMAGE,
+  startApi,
+  type TestApi,
+} from '../support/api';
 
-const TEST_DB_NAME = 'watched_test';
+const readers = [
+  { role: 'guest', reader: 'гостю' },
+  { role: 'user', reader: 'пользователю' },
+  { role: 'admin', reader: 'администратору' },
+] as const;
+const missingIds = [MISSING_ID, 'not-a-uuid'];
+const timestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const uuid =
+  /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 
-const e2eDbConfig = {
-  type: 'postgres' as const,
-  host: process.env.DB_HOST || '127.0.0.1',
-  port: +(process.env.DB_PORT || 33021),
-  username: process.env.DB_USER || 'watched',
-  password: process.env.DB_PASSWORD || 'watched',
-  database: process.env.DB_NAME_TEST || TEST_DB_NAME,
-  dropSchema: true,
-  synchronize: true,
-  autoLoadEntities: true,
-};
-
-const MISSING_ID = '00000000-0000-4000-8000-000000000404';
-
-@Module({
-  imports: [
-    TypeOrmModule.forRoot(e2eDbConfig),
-    AuthModule,
-    UsersModule,
-    AuthorsModule,
-    BooksModule,
-    DevelopersModule,
-    DirectorsModule,
-    GamesModule,
-    MoviesModule,
-    PublishersModule,
-    SeriesModule,
-    UserListsModule,
-  ],
-  providers: [AuthMiddleware, AdminMiddleware],
-})
-class PublishersControllerTestModule implements NestModule {
-  configure(consumer: MiddlewareConsumer): void {
-    consumer
-      .apply(AuthMiddleware)
-      .forRoutes(
-        { path: 'publishers', method: RequestMethod.GET },
-        { path: 'publishers/(.*)', method: RequestMethod.GET },
-      );
-    consumer
-      .apply(AuthMiddleware, AdminMiddleware)
-      .forRoutes(
-        { path: 'publishers', method: RequestMethod.POST },
-        { path: 'publishers/:id', method: RequestMethod.PUT },
-      );
-  }
+function publisherBody(publisher: Publisher) {
+  return {
+    id: publisher.id,
+    fullName: publisher.fullName,
+    comment: publisher.comment,
+    photo: publisher.photo,
+    createdAt: publisher.createdAt.toISOString(),
+    updatedAt: publisher.updatedAt.toISOString(),
+  };
 }
 
+type PublisherBody = ReturnType<typeof publisherBody>;
+type WithPhoto = PublisherBody & { photo: string };
+
+function expectPublishers(result: PublisherBody[], expected: Publisher[]) {
+  expect(result).toHaveLength(expected.length);
+  expect(result).toEqual(expect.arrayContaining(expected.map(publisherBody)));
+}
+
+function notFound(id: string) {
+  return {
+    status: 404,
+    message: `Издатель с ID ${id} не найден`,
+    violations: {},
+  };
+}
+
+function invalid(field: string, violation: string, message = violation) {
+  return { status: 422, message, violations: { [field]: violation } };
+}
+
+const invalidFields = [
+  {
+    reason: 'число в названии',
+    fields: { fullName: 123 },
+    error: invalid('fullName', 'fullName must be a string'),
+  },
+  {
+    reason: 'массив вместо комментария',
+    fields: { comment: [] },
+    error: invalid('comment', 'comment must be a string'),
+  },
+  {
+    reason: 'неизвестное поле',
+    fields: { extra: true },
+    error: invalid('property', 'property extra should not exist'),
+  },
+  {
+    reason: 'идентификатор в теле запроса',
+    fields: { id: MISSING_ID },
+    error: invalid('property', 'property id should not exist'),
+  },
+  {
+    reason: 'путь к логотипу вместо файла',
+    fields: { photo: '/uploads/publishers/logo.png' },
+    error: invalid('property', 'property photo should not exist'),
+  },
+  {
+    reason: 'передачу связей с играми в теле издателя',
+    fields: { games: [] },
+    error: invalid('property', 'property games should not exist'),
+  },
+];
+
 describe('PublishersController (e2e)', () => {
-  let app: INestApplication<App>;
-  let adminToken: string;
-  let userToken: string;
-  let originalJwtSecret: string | undefined;
+  let api: TestApi;
+  let actors: Actors;
+  let inactiveToken: string;
+  let catalog: Publisher[];
+  let cdProjekt: Publisher;
+  let toRename: Publisher;
+  let toClear: Publisher;
+  let toDelete: Publisher;
+  let coPublisher: Publisher;
+  let withoutGames: Publisher;
+  let keep: Publisher & { photo: string };
+  let remove: Publisher & { photo: string };
+  let witcher: Game;
+  let dawn: Game;
+  let sharedGame: Game;
+
+  const unauthorized = [
+    {
+      reason: 'без токена',
+      token: () => null,
+      status: 401,
+      message: 'Authorization token required',
+    },
+    {
+      reason: 'с невалидным токеном',
+      token: () => 'invalid-token',
+      status: 401,
+      message: 'Invalid token',
+    },
+    {
+      reason: 'с просроченным токеном',
+      token: () => expiredToken(actors.admin),
+      status: 401,
+      message: 'Token expired',
+    },
+    {
+      reason: 'с токеном отключённого администратора',
+      token: () => inactiveToken,
+      status: 401,
+      message: 'User not found or inactive',
+    },
+  ];
+
+  const deniedWrites = [
+    ...unauthorized,
+    ...(['guest', 'user'] as const).map((role) => ({
+      reason: `с ролью ${role.toUpperCase()}`,
+      token: () => actors[role].token,
+      status: 403,
+      message: 'Admin access required',
+    })),
+  ];
+
+  function expectDenied(
+    pending: request.Test,
+    { token, status, message }: (typeof deniedWrites)[number],
+  ) {
+    const bearer = token();
+    if (bearer !== null) pending.auth(bearer, { type: 'bearer' });
+    return pending.expect(status, { status, message, violations: {} });
+  }
+
+  function readPublisher(id: string, role: keyof Actors = 'guest') {
+    return request(api.server)
+      .get(`/publishers/${id}`)
+      .auth(actors[role].token, { type: 'bearer' });
+  }
+
+  function search(q: string, role: keyof Actors = 'guest') {
+    return request(api.server)
+      .get('/publishers/search')
+      .query({ q })
+      .auth(actors[role].token, { type: 'bearer' });
+  }
+
+  function deletePublisher(id: string) {
+    return request(api.server)
+      .delete(`/publishers/${id}`)
+      .auth(actors.admin.token, { type: 'bearer' });
+  }
+
+  async function createWithPhoto(fullName: string, fileName: string) {
+    const response = await request(api.server)
+      .post('/publishers')
+      .auth(actors.admin.token, { type: 'bearer' })
+      .field('fullName', fullName)
+      .attach('photo', PNG_IMAGE, fileName)
+      .expect(201);
+    return response.body as WithPhoto;
+  }
+
+  async function expectLogo(path: string) {
+    const image = await request(api.server)
+      .get(path)
+      .expect('Content-Type', 'image/png')
+      .expect(200);
+    expect(image.body).toEqual(PNG_IMAGE);
+  }
+
+  function gameBody(game: Game) {
+    return {
+      id: game.id,
+      title: game.title,
+      completionDate: game.completionDate?.toISOString().slice(0, 10) ?? null,
+      playTimeHours: game.playTimeHours,
+      rating: game.rating,
+      comment: game.comment,
+      cover: game.cover,
+      createdAt: game.createdAt.toISOString(),
+      updatedAt: game.updatedAt.toISOString(),
+    };
+  }
+
+  function linkedPublisher() {
+    return { ...publisherBody(cdProjekt), games: [gameBody(witcher)] };
+  }
+
+  async function uploadLogo(publisher: Publisher) {
+    const response = await request(api.server)
+      .put(`/publishers/${publisher.id}`)
+      .auth(actors.admin.token, { type: 'bearer' })
+      .attach('photo', PNG_IMAGE, `publishers-${publisher.id}.png`)
+      .expect(200);
+    const { photo, updatedAt } = response.body as WithPhoto;
+    expect(photo).toMatch(/^\/uploads\/publishers\/[^/]+\.png$/);
+    // После восстановления логотип доступен по новому адресу в каталоге.
+    return Object.assign(publisher, { photo, updatedAt: new Date(updatedAt) });
+  }
 
   beforeAll(async () => {
-    originalJwtSecret = process.env.JWT_SECRET;
-    process.env.JWT_SECRET = 'publishers-controller-e2e-secret';
+    api = await startApi();
+    actors = await createActors(api);
+    const inactive = await createActor(api, {
+      username: 'former_admin',
+      role: UserRole.ADMIN,
+    });
+    inactiveToken = inactive.token;
+    await api.db.getRepository(User).update(inactive.id, { isActive: false });
 
-    if (e2eDbConfig.database !== TEST_DB_NAME) {
-      throw new Error(
-        `E2E tests must run against test DB "${TEST_DB_NAME}". Current database is "${e2eDbConfig.database}".`,
-      );
-    }
-
-    const moduleFixture = await Test.createTestingModule({
-      imports: [PublishersControllerTestModule],
-    }).compile();
-
-    app = moduleFixture.createNestApplication();
-    app.useGlobalPipes(new ApplicationValidationPipe());
-    app.useGlobalFilters(new ApiExceptionFilter());
-    await app.init();
-
-    const usersRepository = app.get(DataSource).getRepository(User);
-    const jwtService = app.get(JwtService);
-    const [admin, user] = await usersRepository.save([
-      usersRepository.create({
-        name: 'Admin',
-        username: 'publishers_admin',
-        email: 'publishers_admin@test.dev',
-        passwordHash: 'hash',
-        role: UserRole.ADMIN,
-        isActive: true,
+    const publishers = api.db.getRepository(Publisher);
+    const fixtures = [
+      { fullName: 'CD Projekt', comment: 'Варшава' },
+      { fullName: 'Aurora', comment: 'Партнёр CD Projekt' },
+      { fullName: 'Zenith', comment: 'Старый комментарий' },
+      { fullName: 'Projekt Blue', comment: null },
+      { fullName: 'Mint', comment: null },
+      { fullName: 'North', comment: null },
+      ...Array.from({ length: 11 }, (_, i) => ({
+        fullName: `Indie ${String(11 - i).padStart(2, '0')}`,
+        comment: null,
+      })),
+    ];
+    catalog = await publishers.save(
+      fixtures.map((fields, i) => {
+        const createdAt = new Date(Date.UTC(2024, 0, i + 1));
+        return publishers.create({
+          ...fields,
+          photo: null,
+          createdAt,
+          updatedAt: createdAt,
+        });
       }),
-      usersRepository.create({
-        name: 'User',
-        username: 'publishers_user',
-        email: 'publishers_user@test.dev',
-        passwordHash: 'hash',
-        role: UserRole.USER,
-        isActive: true,
-      }),
-    ]);
-    adminToken = jwtService.generateToken(admin);
-    userToken = jwtService.generateToken(user);
+    );
+    let mint: Publisher;
+    let north: Publisher;
+    [
+      cdProjekt,
+      toRename,
+      toClear,
+      toDelete,
+      mint,
+      north,
+      coPublisher,
+      withoutGames,
+    ] = catalog;
+    keep = await uploadLogo(mint);
+    remove = await uploadLogo(north);
+
+    const games = api.db.getRepository(Game);
+    [witcher, dawn, sharedGame] = await games.save(
+      games.create([
+        {
+          title: 'The Witcher',
+          completionDate: new Date('2024-01-20T00:00:00Z'),
+          rating: 90,
+          playTimeHours: 42.5,
+          publishers: [cdProjekt],
+        },
+        { title: 'Dawn', publishers: [toRename] },
+        { title: 'Oceans', publishers: [toDelete, coPublisher] },
+      ]),
+    );
   });
 
   afterAll(async () => {
-    process.env.JWT_SECRET = originalJwtSecret;
-    await app?.close();
+    await api?.close();
   });
 
-  const post = (body: Record<string, unknown>, token?: string) => {
-    const pending = request(app.getHttpServer()).post('/publishers');
+  describe('GET /publishers', () => {
+    async function list(
+      query: {
+        sortBy?: string;
+        sortOrder?: string;
+        limit?: number | string;
+      } = {},
+      role: keyof Actors = 'guest',
+    ) {
+      const response = await request(api.server)
+        .get('/publishers')
+        .auth(actors[role].token, { type: 'bearer' })
+        .query(query)
+        .expect(200)
+        .expect('Content-Type', /json/);
+      return response.body as PublisherBody[];
+    }
 
-    return (
-      token ? pending.set('Authorization', `Bearer ${token}`) : pending
-    ).send(body);
-  };
+    it.each(unauthorized)('отказывает в чтении списка $reason', (scenario) =>
+      expectDenied(request(api.server).get('/publishers'), scenario),
+    );
 
-  describe('POST /publishers', () => {
-    it('returns a field violation for a blank fullName', async () => {
-      const response = await post({ fullName: '   ' }, adminToken).expect(422);
+    it.each(readers)(
+      'возвращает $reader всех издателей без вложенных игр',
+      async ({ role }) => {
+        expectPublishers(await list({}, role), catalog);
+      },
+    );
 
-      expect(response.body).toEqual({
-        status: 422,
-        message: 'Произошла ошибка при создании издателя',
-        violations: { fullName: 'Название издателя обязательно' },
-      });
+    it.each([
+      { order: 'по умолчанию', query: { limit: 1 }, names: ['Aurora'] },
+      {
+        order: 'по названию от А до Я',
+        query: { sortBy: 'fullName', sortOrder: 'ASC', limit: 2 },
+        names: ['Aurora', 'CD Projekt'],
+      },
+      {
+        order: 'по названию от Я до А',
+        query: { sortBy: 'fullName', sortOrder: 'DESC', limit: 2 },
+        names: ['Zenith', 'Projekt Blue'],
+      },
+      {
+        order: 'по дате создания от старых к новым',
+        query: { sortBy: 'createdAt', limit: 2 },
+        names: ['CD Projekt', 'Aurora'],
+      },
+      {
+        order: 'по дате создания от новых к старым',
+        query: { sortBy: 'createdAt', sortOrder: 'DESC', limit: 2 },
+        names: ['Indie 01', 'Indie 02'],
+      },
+    ])('применяет limit после сортировки $order', async ({ query, names }) => {
+      const result = await list(query);
+      expect(result.map(({ fullName }) => fullName)).toEqual(names);
     });
 
-    it('returns empty violations without a token', async () => {
-      const response = await post({ fullName: 'Valid' }).expect(401);
+    it.each(['0', '-1', 'abc'])(
+      'игнорирует недопустимый limit=%s',
+      async (limit) => {
+        expectPublishers(await list({ limit }), catalog);
+      },
+    );
 
-      expect(response.body).toEqual({
-        status: 401,
-        message: 'Authorization token required',
-        violations: {},
-      });
+    it('возвращает весь список при неизвестном поле сортировки', async () => {
+      expectPublishers(await list({ sortBy: 'unknown' }), catalog);
     });
 
-    it('returns empty violations for a non-admin', async () => {
-      const response = await post({ fullName: 'Valid' }, userToken).expect(403);
-
-      expect(response.body).toEqual({
-        status: 403,
-        message: 'Admin access required',
-        violations: {},
-      });
+    it('при неизвестном направлении сортировки возвращает 500 без внутренних деталей', async () => {
+      await request(api.server)
+        .get('/publishers')
+        .auth(actors.user.token, { type: 'bearer' })
+        .query({ sortBy: 'fullName', sortOrder: 'invalid' })
+        .expect(500, {
+          status: 500,
+          message: 'Internal server error',
+          violations: {},
+        });
     });
   });
 
-  describe('PUT /publishers/:id', () => {
-    it('returns a field violation for a blank fullName', async () => {
-      const created = await post(
-        { fullName: 'Before update' },
-        adminToken,
-      ).expect(201);
+  describe('GET /publishers/stats', () => {
+    it.each(unauthorized)(
+      'отказывает в чтении статистики $reason',
+      (scenario) =>
+        expectDenied(request(api.server).get('/publishers/stats'), scenario),
+    );
 
-      const response = await request(app.getHttpServer())
-        .put(`/publishers/${(created.body as { id: string }).id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ fullName: '   ' })
-        .expect(422);
+    it.each(readers)(
+      'возвращает $reader общее число издателей с играми и без них',
+      async ({ role }) => {
+        await request(api.server)
+          .get('/publishers/stats')
+          .auth(actors[role].token, { type: 'bearer' })
+          .expect(200, { total: catalog.length });
+      },
+    );
+  });
 
-      expect(response.body).toEqual({
-        status: 422,
-        message: 'Произошла ошибка при обновлении издателя',
-        violations: { fullName: 'Название издателя не может быть пустым' },
-      });
+  describe('GET /publishers/search', () => {
+    it.each(unauthorized)('отказывает в поиске $reason', (scenario) =>
+      expectDenied(
+        request(api.server).get('/publishers/search').query({ q: 'Projekt' }),
+        scenario,
+      ),
+    );
+
+    it.each(readers)(
+      'возвращает $reader совпадения только по названию без учёта регистра',
+      async ({ role }) => {
+        const response = await search('rOjEk', role).expect(200);
+        expectPublishers(response.body as PublisherBody[], [
+          cdProjekt,
+          toDelete,
+        ]);
+      },
+    );
+
+    it('возвращает только первые десять совпадений по алфавиту', async () => {
+      const response = await search('Indie').expect(200);
+      const results = response.body as PublisherBody[];
+      expect(results.map(({ fullName }) => fullName)).toEqual([
+        'Indie 01',
+        'Indie 02',
+        'Indie 03',
+        'Indie 04',
+        'Indie 05',
+        'Indie 06',
+        'Indie 07',
+        'Indie 08',
+        'Indie 09',
+        'Indie 10',
+      ]);
+    });
+
+    it('возвращает пустой массив при отсутствии совпадений', async () => {
+      await search('Несуществующий издатель').expect(200, []);
+    });
+
+    it('возвращает пустой массив при пропуске q', async () => {
+      await request(api.server)
+        .get('/publishers/search')
+        .auth(actors.user.token, { type: 'bearer' })
+        .expect(200, []);
     });
   });
 
   describe('GET /publishers/:id', () => {
-    it('returns empty violations when the record is missing', async () => {
-      const response = await request(app.getHttpServer())
-        .get(`/publishers/${MISSING_ID}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(404);
+    it.each(unauthorized)('отказывает в чтении карточки $reason', (scenario) =>
+      expectDenied(
+        request(api.server).get(`/publishers/${cdProjekt.id}`),
+        scenario,
+      ),
+    );
 
-      expect(response.body).toEqual({
-        status: 404,
-        message: `Издатель с ID ${MISSING_ID} не найден`,
-        violations: {},
-      });
+    it.each(readers)(
+      'возвращает $reader издателя с его игрой без обратных ссылок',
+      async ({ role }) => {
+        await readPublisher(cdProjekt.id, role).expect(200, linkedPublisher());
+      },
+    );
+
+    it.each(missingIds)('возвращает 404 для ID %s', async (id) => {
+      await readPublisher(id).expect(404, notFound(id));
     });
   });
 
-  describe('Токен из POST /auth/guest', () => {
-    let guestAccountToken: string;
+  describe('POST /publishers', () => {
+    it.each(deniedWrites)('не создаёт издателя $reason', async (scenario) => {
+      const fullName = 'Forbidden Press';
+      await expectDenied(
+        request(api.server).post('/publishers').send({ fullName }),
+        scenario,
+      );
+      await search(fullName).expect(200, []);
+    });
 
-    beforeAll(async () => {
-      const queryRunner = app.get(DataSource).createQueryRunner();
+    it('отказывает гостю до проверки обязательного названия', async () => {
+      await request(api.server)
+        .post('/publishers')
+        .auth(actors.guest.token, { type: 'bearer' })
+        .send({})
+        .expect(403, {
+          status: 403,
+          message: 'Admin access required',
+          violations: {},
+        });
+    });
 
+    it.each([
+      {
+        fields: { fullName: 'Larian Studios', comment: 'Издатель' },
+        description: 'с комментарием',
+      },
+      { fields: { fullName: 'Valve' }, description: 'только с названием' },
+    ])(
+      'сохраняет созданного администратором издателя $description',
+      async ({ fields }) => {
+        const response = await request(api.server)
+          .post('/publishers')
+          .auth(actors.admin.token, { type: 'bearer' })
+          .send(fields)
+          .expect(201);
+        const created = response.body as PublisherBody;
+        try {
+          expect(created.id).toMatch(uuid);
+          expect(created.createdAt).toMatch(timestamp);
+          expect(created.updatedAt).toMatch(timestamp);
+          expect(created).toEqual({
+            id: created.id,
+            comment: null,
+            ...fields,
+            photo: null,
+            createdAt: created.createdAt,
+            updatedAt: created.updatedAt,
+          });
+          await readPublisher(created.id).expect(200, {
+            ...created,
+            games: [],
+          });
+        } finally {
+          await deletePublisher(created.id).expect(200);
+        }
+      },
+    );
+
+    it('публикует загруженный администратором логотип по адресу из карточки', async () => {
+      const created = await createWithPhoto('Logo Press', 'publishers-e2e.png');
       try {
-        await new GuestAccount1793042069400().up(queryRunner);
+        expect(created.fullName).toBe('Logo Press');
+        expect(created.photo).toMatch(/^\/uploads\/publishers\/[^/]+\.png$/);
+        await readPublisher(created.id).expect(200, { ...created, games: [] });
+        await expectLogo(created.photo);
       } finally {
-        await queryRunner.release();
+        await deletePublisher(created.id).expect(200);
+      }
+    });
+
+    it.each([
+      ...invalidFields,
+      {
+        reason: 'пропуск названия',
+        fields: { fullName: undefined },
+        error: invalid('fullName', 'fullName must be a string'),
+      },
+      {
+        reason: 'null вместо названия',
+        fields: { fullName: null },
+        error: invalid('fullName', 'fullName must be a string'),
+      },
+      {
+        reason: 'название из пробелов',
+        fields: { fullName: '   ' },
+        error: invalid(
+          'fullName',
+          'Название издателя обязательно',
+          'Произошла ошибка при создании издателя',
+        ),
+      },
+    ])('отклоняет $reason', async ({ fields, error }) => {
+      await request(api.server)
+        .post('/publishers')
+        .auth(actors.admin.token, { type: 'bearer' })
+        .send({ fullName: 'Invalid Press', ...fields })
+        .expect(422, error);
+      await request(api.server)
+        .get('/publishers/stats')
+        .auth(actors.guest.token, { type: 'bearer' })
+        .expect(200, { total: catalog.length });
+    });
+  });
+
+  describe('PUT /publishers/:id', () => {
+    it.each(deniedWrites)(
+      'сохраняет прежние данные издателя $reason',
+      async (scenario) => {
+        await expectDenied(
+          request(api.server)
+            .put(`/publishers/${cdProjekt.id}`)
+            .send({ fullName: 'Новое название' }),
+          scenario,
+        );
+        await readPublisher(cdProjekt.id).expect(200, linkedPublisher());
+      },
+    );
+
+    function update(id: string) {
+      return request(api.server)
+        .put(`/publishers/${id}`)
+        .auth(actors.admin.token, { type: 'bearer' });
+    }
+
+    async function expectPartialUpdate(
+      publisher: Publisher,
+      fields: { fullName?: string; comment?: string | null },
+      linkedGames: Game[],
+    ) {
+      try {
+        const response = await update(publisher.id).send(fields).expect(200);
+        const { updatedAt } = response.body as Pick<PublisherBody, 'updatedAt'>;
+        expect(updatedAt).toMatch(timestamp);
+        expect(Date.parse(updatedAt)).toBeGreaterThan(
+          publisher.updatedAt.getTime(),
+        );
+        const games = linkedGames.map(gameBody);
+        // PUT опускает непереданное название и возвращает null вместо прежнего комментария.
+        expect(response.body).toEqual({
+          id: publisher.id,
+          createdAt: publisher.createdAt.toISOString(),
+          updatedAt,
+          photo: publisher.photo,
+          comment: null,
+          ...fields,
+          games,
+        });
+        await readPublisher(publisher.id).expect(200, {
+          ...publisherBody(publisher),
+          ...fields,
+          updatedAt,
+          games,
+        });
+      } finally {
+        await api.db.getRepository(Publisher).save(publisher);
+      }
+    }
+
+    it('при переименовании администратором сохраняет комментарий и связь с игрой', async () => {
+      await expectPartialUpdate(toRename, { fullName: 'Aurora Games' }, [dawn]);
+    });
+
+    it('очищает комментарий при передаче null без изменения названия', async () => {
+      await expectPartialUpdate(toClear, { comment: null }, []);
+    });
+
+    describe('Логотип в multipart/form-data', () => {
+      async function expectPhotoUpdate(
+        publisher: Publisher,
+        removePhoto: boolean,
+      ) {
+        const response = await update(publisher.id)
+          .field('removePhoto', String(removePhoto))
+          .expect(200);
+        const { updatedAt } = response.body as Pick<PublisherBody, 'updatedAt'>;
+        expect(updatedAt).toMatch(timestamp);
+        const { fullName, ...rest } = publisherBody(publisher);
+        const updated = {
+          ...rest,
+          photo: removePhoto ? null : publisher.photo,
+          updatedAt,
+          games: [],
+        };
+        expect(response.body).toEqual({ ...updated, removePhoto });
+        await readPublisher(publisher.id).expect(200, { ...updated, fullName });
       }
 
-      const response = await request(app.getHttpServer())
-        .post('/auth/guest')
-        .expect(200);
-      guestAccountToken = response.body.token;
+      it('оставляет логотип доступным при removePhoto=false', async () => {
+        try {
+          await expectPhotoUpdate(keep, false);
+          await expectLogo(keep.photo);
+        } finally {
+          await api.db.getRepository(Publisher).update(keep.id, {
+            updatedAt: keep.updatedAt,
+          });
+        }
+      });
+
+      it('удаляет логотип из карточки и прекращает его раздачу при removePhoto=true', async () => {
+        await expectLogo(remove.photo);
+        try {
+          await expectPhotoUpdate(remove, true);
+          await request(api.server).get(remove.photo).expect(404);
+        } finally {
+          await uploadLogo(remove);
+        }
+      });
     });
 
-    it('GET /publishers возвращает 200, POST /publishers возвращает 403', async () => {
-      await request(app.getHttpServer())
-        .get('/publishers')
-        .set('Authorization', `Bearer ${guestAccountToken}`)
-        .expect(200);
-      await request(app.getHttpServer())
-        .post('/publishers')
-        .set('Authorization', `Bearer ${guestAccountToken}`)
-        .send({})
-        .expect(403);
-    });
-  });
-});
-
-/**
- * E2E тесты модуля publishers.
- * Публичных эндпоинтов нет: все GET защищены как минимум ролью GUEST.
- */
-
-@Module({
-  imports: [
-    TypeOrmModule.forRoot(e2eDbConfig),
-    TypeOrmModule.forFeature([Game, Developer, Book, Author]),
-    AuthModule,
-    UsersModule,
-    PublishersModule,
-  ],
-  providers: [AuthMiddleware, AdminMiddleware],
-})
-class PublishersE2ETestModule implements NestModule {
-  configure(consumer: MiddlewareConsumer): void {
-    consumer
-      .apply(AuthMiddleware)
-      .forRoutes(
-        { path: 'publishers', method: RequestMethod.GET },
-        { path: 'publishers/(.*)', method: RequestMethod.GET },
-      );
-    consumer
-      .apply(AuthMiddleware, AdminMiddleware)
-      .forRoutes(
-        { path: 'publishers', method: RequestMethod.POST },
-        { path: 'publishers/:id', method: RequestMethod.PUT },
-        { path: 'publishers/:id', method: RequestMethod.DELETE },
-      );
-  }
-}
-
-describe('Publishers Module E2E Tests', () => {
-  let app: INestApplication;
-  let usersRepository: Repository<User>;
-  let publishersRepository: Repository<Publisher>;
-  let jwtService: JwtService;
-
-  let adminToken: string;
-  let userToken: string;
-  let guestToken: string;
-  let testPublisher: Publisher;
-
-  beforeAll(async () => {
-    process.env.JWT_SECRET = 'test-secret-publishers-e2e';
-    jest.setTimeout(20000);
-
-    if (e2eDbConfig.database !== TEST_DB_NAME) {
-      throw new Error(
-        `E2E tests must run against test DB "${TEST_DB_NAME}". Current database is "${e2eDbConfig.database}".`,
-      );
-    }
-
-    const moduleFixture: TestingModule = await Test.createTestingModule({
-      imports: [PublishersE2ETestModule],
-    }).compile();
-
-    app = moduleFixture.createNestApplication();
-    app.useGlobalPipes(
-      new ValidationPipe({
-        errorHttpStatusCode: 422,
-        transform: true,
-        whitelist: true,
-        forbidNonWhitelisted: false,
-      }),
+    it.each([
+      ...invalidFields,
+      ...['   ', '', null].map((fullName) => ({
+        reason: `название ${JSON.stringify(fullName)}`,
+        fields: { fullName },
+        error: invalid(
+          'fullName',
+          'Название издателя не может быть пустым',
+          'Произошла ошибка при обновлении издателя',
+        ),
+      })),
+    ])(
+      'отклоняет $reason без изменения карточки',
+      async ({ fields, error }) => {
+        await update(cdProjekt.id)
+          .send({
+            comment: 'Новый комментарий',
+            ...fields,
+          })
+          .expect(422, error);
+        await readPublisher(cdProjekt.id).expect(200, linkedPublisher());
+      },
     );
-    await app.init();
 
-    const dataSource = moduleFixture.get(DataSource);
-    const [{ current_database: actualDb }] = await dataSource.query(
-      'SELECT current_database() AS current_database',
+    it.each(missingIds)('возвращает 404 для ID %s', async (id) => {
+      await update(id)
+        .send({ fullName: 'Новое название' })
+        .expect(404, notFound(id));
+    });
+  });
+
+  describe('DELETE /publishers/:id', () => {
+    it.each(deniedWrites)(
+      'оставляет издателя и его связи $reason',
+      async (scenario) => {
+        await expectDenied(
+          request(api.server).delete(`/publishers/${cdProjekt.id}`),
+          scenario,
+        );
+        await readPublisher(cdProjekt.id).expect(200, linkedPublisher());
+      },
     );
-    if (actualDb !== TEST_DB_NAME) {
-      await app.close();
-      throw new Error(
-        `Connected to database "${actualDb}" instead of test DB "${TEST_DB_NAME}". Aborting.`,
+
+    it('по запросу администратора удаляет издателя и возвращает пустое тело', async () => {
+      try {
+        await deletePublisher(withoutGames.id).expect(200, '');
+        await readPublisher(withoutGames.id).expect(
+          404,
+          notFound(withoutGames.id),
+        );
+      } finally {
+        await api.db.getRepository(Publisher).save(withoutGames);
+      }
+    });
+
+    it('при удалении одного из двух издателей игра теряет обе связи', async () => {
+      const readGame = () =>
+        request(api.server)
+          .get(`/games/${sharedGame.id}`)
+          .auth(actors.guest.token, { type: 'bearer' });
+      const before = await readGame().expect(200);
+      expect(before.body).toHaveProperty(
+        'publishers',
+        expect.arrayContaining([
+          publisherBody(toDelete),
+          publisherBody(coPublisher),
+        ]),
       );
-    }
-
-    usersRepository = moduleFixture.get(getRepositoryToken(User));
-    publishersRepository = moduleFixture.get(getRepositoryToken(Publisher));
-    jwtService = moduleFixture.get(JwtService);
-
-    const [adminUser, plainUser, guestUser] = [
-      usersRepository.create({
-        id: '550e8400-e29b-41d4-a716-446655440001',
-        username: 'admin',
-        email: 'admin@example.com',
-        name: 'Admin',
-        passwordHash: '$2b$10$hash',
-        role: UserRole.ADMIN,
-        isActive: true,
-      }),
-      usersRepository.create({
-        id: '550e8400-e29b-41d4-a716-446655440002',
-        username: 'user',
-        email: 'user@example.com',
-        name: 'User',
-        passwordHash: '$2b$10$hash',
-        role: UserRole.USER,
-        isActive: true,
-      }),
-      usersRepository.create({
-        id: '550e8400-e29b-41d4-a716-446655440003',
-        username: 'guest',
-        email: 'guest@example.com',
-        name: 'Guest',
-        passwordHash: '$2b$10$hash',
-        role: UserRole.GUEST,
-        isActive: true,
-      }),
-    ];
-    await usersRepository.save([adminUser, plainUser, guestUser]);
-
-    adminToken = jwtService.generateToken(adminUser);
-    userToken = jwtService.generateToken(plainUser);
-    guestToken = jwtService.generateToken(guestUser);
-
-    testPublisher = publishersRepository.create({
-      id: '660e8400-e29b-41d4-a716-446655440001',
-      fullName: 'CD Projekt',
-      comment: null,
-      photo: null,
-    });
-    await publishersRepository.save(testPublisher);
-  });
-
-  afterAll(async () => {
-    if (app) await app.close();
-  });
-
-  describe('Доступ по ролям: GET (только для авторизованных)', () => {
-    it('GET /publishers без токена возвращает 401', () => {
-      return request(app.getHttpServer()).get('/publishers').expect(401);
-    });
-
-    it('GET /publishers/stats без токена возвращает 401', () => {
-      return request(app.getHttpServer()).get('/publishers/stats').expect(401);
-    });
-
-    it('GET /publishers/search без токена возвращает 401', () => {
-      return request(app.getHttpServer())
-        .get('/publishers/search?q=CD')
-        .expect(401);
-    });
-
-    it('GET /publishers/:id без токена возвращает 401', () => {
-      return request(app.getHttpServer())
-        .get(`/publishers/${testPublisher.id}`)
-        .expect(401);
-    });
-
-    it('GET /publishers с токеном GUEST возвращает 200 и массив', () => {
-      return request(app.getHttpServer())
-        .get('/publishers')
-        .set('Authorization', `Bearer ${guestToken}`)
-        .expect(200)
-        .expect((res) => expect(Array.isArray(res.body)).toBe(true));
-    });
-
-    it('GET /publishers/stats с токеном GUEST возвращает 200 и total', () => {
-      return request(app.getHttpServer())
-        .get('/publishers/stats')
-        .set('Authorization', `Bearer ${guestToken}`)
-        .expect(200)
-        .expect((res) => {
-          expect(res.body).toHaveProperty('total');
-          expect(typeof res.body.total).toBe('number');
+      try {
+        await deletePublisher(toDelete.id).expect(200, '');
+        await readPublisher(toDelete.id).expect(404, notFound(toDelete.id));
+        await readGame().expect(200, {
+          ...gameBody(sharedGame),
+          publishers: [],
+          developers: [],
         });
-    });
-
-    it('GET /publishers/search?q= с токеном GUEST возвращает 200', () => {
-      return request(app.getHttpServer())
-        .get('/publishers/search?q=CD')
-        .set('Authorization', `Bearer ${guestToken}`)
-        .expect(200)
-        .expect((res) => expect(Array.isArray(res.body)).toBe(true));
-    });
-
-    it('GET /publishers/:id с токеном GUEST возвращает 200', () => {
-      return request(app.getHttpServer())
-        .get(`/publishers/${testPublisher.id}`)
-        .set('Authorization', `Bearer ${guestToken}`)
-        .expect(200)
-        .expect((res) => {
-          expect(res.body.id).toBe(testPublisher.id);
-          expect(res.body.fullName).toBe(testPublisher.fullName);
+        await readPublisher(coPublisher.id).expect(200, {
+          ...publisherBody(coPublisher),
+          games: [],
         });
+      } finally {
+        await api.db.getRepository(Publisher).save(toDelete);
+        await api.db.getRepository(Game).save(sharedGame);
+      }
     });
 
-    it('GET /publishers с USER и ADMIN возвращает 200', async () => {
-      await request(app.getHttpServer())
-        .get('/publishers')
-        .set('Authorization', `Bearer ${userToken}`)
-        .expect(200);
-      await request(app.getHttpServer())
-        .get('/publishers')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(200);
-    });
-  });
-
-  describe('Доступ по ролям: POST /publishers', () => {
-    it('POST без токена возвращает 401', () => {
-      return request(app.getHttpServer())
-        .post('/publishers')
-        .send({ fullName: 'Издатель' })
-        .expect(401);
-    });
-
-    it('POST с USER/GUEST возвращает 403', async () => {
-      await request(app.getHttpServer())
-        .post('/publishers')
-        .set('Authorization', `Bearer ${userToken}`)
-        .send({ fullName: 'Издатель' })
-        .expect(403);
-      await request(app.getHttpServer())
-        .post('/publishers')
-        .set('Authorization', `Bearer ${guestToken}`)
-        .send({ fullName: 'Издатель' })
-        .expect(403);
-    });
-
-    it('POST с ADMIN возвращает 201', () => {
-      return request(app.getHttpServer())
-        .post('/publishers')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ fullName: 'Larian Studios', comment: 'Издатель' })
-        .expect(201)
-        .expect((res) => {
-          expect(res.body.id).toBeDefined();
-          expect(res.body.fullName).toBe('Larian Studios');
-        });
-    });
-  });
-
-  describe('Доступ по ролям: PUT и DELETE', () => {
-    it('PUT без токена возвращает 401', () => {
-      return request(app.getHttpServer())
-        .put(`/publishers/${testPublisher.id}`)
-        .send({ fullName: 'Обновлено' })
-        .expect(401);
-    });
-
-    it('PUT с USER/GUEST возвращает 403', async () => {
-      await request(app.getHttpServer())
-        .put(`/publishers/${testPublisher.id}`)
-        .set('Authorization', `Bearer ${userToken}`)
-        .send({ fullName: 'Обновлено' })
-        .expect(403);
-      await request(app.getHttpServer())
-        .put(`/publishers/${testPublisher.id}`)
-        .set('Authorization', `Bearer ${guestToken}`)
-        .send({ fullName: 'Обновлено' })
-        .expect(403);
-    });
-
-    it('PUT с ADMIN возвращает 200', async () => {
-      await request(app.getHttpServer())
-        .put(`/publishers/${testPublisher.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ fullName: 'CD Projekt (обновлено)' })
-        .expect(200);
-      await publishersRepository.update(testPublisher.id, {
-        fullName: testPublisher.fullName,
-      });
-    });
-
-    let publisherToDelete: Publisher;
-    beforeAll(async () => {
-      publisherToDelete = publishersRepository.create({
-        fullName: 'На удаление',
-      });
-      await publishersRepository.save(publisherToDelete);
-    });
-
-    it('DELETE без токена возвращает 401', () => {
-      return request(app.getHttpServer())
-        .delete(`/publishers/${publisherToDelete.id}`)
-        .expect(401);
-    });
-
-    it('DELETE с USER/GUEST возвращает 403', async () => {
-      await request(app.getHttpServer())
-        .delete(`/publishers/${publisherToDelete.id}`)
-        .set('Authorization', `Bearer ${userToken}`)
-        .expect(403);
-      await request(app.getHttpServer())
-        .delete(`/publishers/${publisherToDelete.id}`)
-        .set('Authorization', `Bearer ${guestToken}`)
-        .expect(403);
-    });
-
-    it('DELETE с ADMIN возвращает 200', async () => {
-      await request(app.getHttpServer())
-        .delete(`/publishers/${publisherToDelete.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(200);
-      const found = await publishersRepository.findOne({
-        where: { id: publisherToDelete.id },
-      });
-      expect(found).toBeNull();
-    });
-  });
-
-  describe('Крайние сценарии: создание', () => {
-    it('POST с пустым fullName возвращает 422', () => {
-      return request(app.getHttpServer())
-        .post('/publishers')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ fullName: '   ' })
-        .expect(422)
-        .expect((res) => expect(res.body.violations).toBeDefined());
-    });
-  });
-
-  describe('Крайние сценарии: получение', () => {
-    it('GET /publishers/:id с несуществующим UUID возвращает 404', () => {
-      return request(app.getHttpServer())
-        .get('/publishers/550e8400-e29b-41d4-a716-446655440099')
-        .set('Authorization', `Bearer ${guestToken}`)
-        .expect(404);
-    });
-
-    it('GET /publishers/:id с невалидным UUID возвращает 404 или 400', async () => {
-      const res = await request(app.getHttpServer())
-        .get('/publishers/not-a-uuid')
-        .set('Authorization', `Bearer ${guestToken}`);
-      expect([400, 404]).toContain(res.status);
-    });
-  });
-
-  describe('Крайние сценарии: обновление и удаление', () => {
-    it('PUT с пустым fullName возвращает 422', () => {
-      return request(app.getHttpServer())
-        .put(`/publishers/${testPublisher.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ fullName: '   ' })
-        .expect(422);
-    });
-
-    it('PUT с несуществующим id возвращает 404', () => {
-      return request(app.getHttpServer())
-        .put('/publishers/550e8400-e29b-41d4-a716-446655440099')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ fullName: 'Имя' })
-        .expect(404);
-    });
-
-    it('DELETE с несуществующим id возвращает 404', () => {
-      return request(app.getHttpServer())
-        .delete('/publishers/550e8400-e29b-41d4-a716-446655440099')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(404);
-    });
-  });
-
-  describe('Крайние сценарии: список и фильтры', () => {
-    it('GET /publishers?sortBy=fullName&sortOrder=ASC возвращает 200', () => {
-      return request(app.getHttpServer())
-        .get('/publishers?sortBy=fullName&sortOrder=ASC')
-        .set('Authorization', `Bearer ${guestToken}`)
-        .expect(200)
-        .expect((res) => expect(Array.isArray(res.body)).toBe(true));
-    });
-
-    it('GET /publishers?limit=1 возвращает не более 1', () => {
-      return request(app.getHttpServer())
-        .get('/publishers?limit=1')
-        .set('Authorization', `Bearer ${guestToken}`)
-        .expect(200)
-        .expect((res) => {
-          expect(Array.isArray(res.body)).toBe(true);
-          expect(res.body.length).toBeLessThanOrEqual(1);
-        });
-    });
-  });
-
-  describe('Невалидный токен', () => {
-    it('GET /publishers с невалидным токеном возвращает 401', () => {
-      return request(app.getHttpServer())
-        .get('/publishers')
-        .set('Authorization', 'Bearer invalid-token')
-        .expect(401);
-    });
-
-    it('POST /publishers с невалидным токеном возвращает 401', () => {
-      return request(app.getHttpServer())
-        .post('/publishers')
-        .set('Authorization', 'Bearer invalid-token')
-        .send({ fullName: 'Имя' })
-        .expect(401);
+    it.each(missingIds)('возвращает 404 для ID %s', async (id) => {
+      await deletePublisher(id).expect(404, notFound(id));
     });
   });
 });

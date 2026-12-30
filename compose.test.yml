@@ -3,6 +3,7 @@ name: watched-test
 services:
   db:
     image: postgres:16-alpine
+    command: ['postgres', '-c', 'cluster_name=${COMPOSE_PROJECT_NAME}']
     environment:
       POSTGRES_USER: watched
       POSTGRES_PASSWORD: watched
@@ -19,17 +20,30 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.api.dev
-    image: watched-api:dev
+    image: watched-api:test
     init: true
     environment:
+      NODE_ENV: test
+      TEST_PROJECT: ${COMPOSE_PROJECT_NAME}
       DB_HOST: db
       DB_PORT: 5432
-      DB_USER: watched
-      DB_PASSWORD: watched
-      DB_NAME_TEST: watched_test
+      POSTGRES_USER: watched
+      POSTGRES_PASSWORD: watched
+      POSTGRES_DB: watched_test
+      JWT_SECRET: watched-e2e-${COMPOSE_PROJECT_NAME}
+      JWT_ALGORITHM: HS256
+      JWT_EXPIRES_IN: 1h
+      CORS_ORIGIN: http://localhost:33000
     volumes:
-      - ./packages/api:/workspace/packages/api
-      - /workspace/packages/api/node_modules
+      - ./packages/api/src:/workspace/packages/api/src:ro
+      - ./packages/api/test:/workspace/packages/api/test:ro
+      - ./packages/api/tsconfig.json:/workspace/packages/api/tsconfig.json:ro
+    tmpfs:
+      - /workspace/packages/api/uploads
     depends_on:
       db:
         condition: service_healthy
+
+networks:
+  default:
+    internal: true

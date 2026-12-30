@@ -1,2616 +1,1928 @@
-/* eslint-disable @typescript-eslint/no-unsafe-member-access */
-/* eslint-disable @typescript-eslint/no-unsafe-argument */
-import {
-  INestApplication,
-  MiddlewareConsumer,
-  Module,
-  NestModule,
-  RequestMethod,
-} from '@nestjs/common';
-import { Test, TestingModule } from '@nestjs/testing';
-import { TypeOrmModule, getRepositoryToken } from '@nestjs/typeorm';
+import { randomUUID } from 'node:crypto';
 import request from 'supertest';
-import { App } from 'supertest/types';
-import {
-  DataSource,
-  EntityManager,
-  QueryFailedError,
-  QueryRunner,
-  Repository,
-} from 'typeorm';
-import { AuthModule } from '../../src/auth/auth.module';
-import { AuthMiddleware } from '../../src/auth/auth.middleware';
-import { ApiExceptionFilter } from '../../src/auth/api-exception.filter';
-import { JwtService } from '../../src/auth/jwt.service';
-import { Author } from '../../src/authors/entities/author.entity';
 import { Book } from '../../src/books/entities/book.entity';
+import { Game } from '../../src/games/entities/game.entity';
 import { Movie } from '../../src/movies/entities/movie.entity';
 import { Series } from '../../src/series/entities/series.entity';
-import { Game } from '../../src/games/entities/game.entity';
-import { Publisher } from '../../src/publishers/entities/publisher.entity';
-import { Developer } from '../../src/developers/entities/developer.entity';
 import { UserBook } from '../../src/user-lists/entities/user-book.entity';
+import { UserGame } from '../../src/user-lists/entities/user-game.entity';
 import { UserMovie } from '../../src/user-lists/entities/user-movie.entity';
 import { UserSeries } from '../../src/user-lists/entities/user-series.entity';
-import { UserGame } from '../../src/user-lists/entities/user-game.entity';
-import { ApplicationValidationPipe } from '../../src/common/application-validation.pipe';
 import { User, UserRole } from '../../src/users/entities/user.entity';
-import { UsersModule } from '../../src/users/users.module';
-import { GUEST_USER_ID } from '../../src/users/users.types';
-import { GuestAccount1793042069400 } from '../../src/database/migrations/1793042069400-GuestAccount';
+import {
+  type Actor,
+  type Actors,
+  createActor,
+  createActors,
+  expiredToken,
+  MISSING_ID,
+  startApi,
+  type TestApi,
+} from '../support/api';
 
-const TEST_DB_NAME = 'watched_test';
-
-const e2eDbConfig = {
-  type: 'postgres' as const,
-  host: process.env.DB_HOST || '127.0.0.1',
-  port: +(process.env.DB_PORT || 33021),
-  username: process.env.DB_USER || 'watched',
-  password: process.env.DB_PASSWORD || 'watched',
-  database: process.env.DB_NAME_TEST || TEST_DB_NAME,
-  dropSchema: true,
-  synchronize: true,
-  autoLoadEntities: true,
-};
-
-@Module({
-  imports: [
-    TypeOrmModule.forRoot(e2eDbConfig),
-    TypeOrmModule.forFeature([
-      Book,
-      Author,
-      Series,
-      Game,
-      Publisher,
-      Developer,
-    ]),
-    AuthModule,
-    UsersModule,
-  ],
-  providers: [AuthMiddleware],
-})
-class UsersControllerTestModule implements NestModule {
-  configure(consumer: MiddlewareConsumer): void {
-    consumer
-      .apply(AuthMiddleware)
-      .forRoutes(
-        { path: 'users', method: RequestMethod.ALL },
-        { path: 'users/(.*)', method: RequestMethod.ALL },
-      );
-  }
-}
-
-type ApiUser = {
+interface Profile {
   id: string;
   name: string;
   username: string | null;
-  email?: string | null;
+  email: string | null;
   role: UserRole;
   isActive: boolean;
+  createdAt: string;
   updatedAt: string;
-};
-
-const IDENTIFIER_REQUIRED = 'Username or email is required';
-const USERNAME_FORMAT =
-  'Username must contain 1 to 50 Latin letters, digits or underscores';
-const EMAIL_FORMAT = 'Email must be a valid email address';
-const BOTH_IDENTIFIERS_MISSING = {
-  username: IDENTIFIER_REQUIRED,
-  email: IDENTIFIER_REQUIRED,
-};
-const MISSING_ID = '00000000-0000-4000-8000-000000000404';
-const MISSING_USERNAME = 'missing_user';
-
-describe('UsersController (e2e)', () => {
-  let app: INestApplication<App>;
-  let dataSource: DataSource;
-  let usersRepository: Repository<User>;
-  let jwtService: JwtService;
-  let adminToken: string;
-  let originalJwtSecret: string | undefined;
-  let sequence = 0;
-
-  const seedUser = (overrides: Partial<User> = {}): Promise<User> => {
-    sequence += 1;
-
-    return usersRepository.save(
-      usersRepository.create({
-        name: `Seed User ${sequence}`,
-        username: `seed_${sequence}`,
-        email: `seed${sequence}@test.dev`,
-        passwordHash: 'hash',
-        role: UserRole.USER,
-        isActive: true,
-        ...overrides,
-      }),
-    );
-  };
-
-  const getUser = (identifier: string, token = adminToken) =>
-    request(app.getHttpServer())
-      .get(`/users/${identifier}`)
-      .set('Authorization', `Bearer ${token}`);
-
-  const patchUser = (
-    identifier: string,
-    body: Record<string, unknown>,
-    token = adminToken,
-  ) =>
-    request(app.getHttpServer())
-      .patch(`/users/${identifier}`)
-      .set('Authorization', `Bearer ${token}`)
-      .send(body);
-
-  const changeRole = (id: string, role: UserRole) =>
-    request(app.getHttpServer())
-      .patch(`/users/${id}/role`)
-      .set('Authorization', `Bearer ${adminToken}`)
-      .send({ role });
-
-  const deactivate = (id: string) =>
-    request(app.getHttpServer())
-      .patch(`/users/${id}/deactivate`)
-      .set('Authorization', `Bearer ${adminToken}`);
-
-  const getSummary = (identifier: string, token?: string) => {
-    const pending = request(app.getHttpServer()).get(
-      `/users/${identifier}/deletion-summary`,
-    );
-
-    return token ? pending.set('Authorization', `Bearer ${token}`) : pending;
-  };
-
-  const deleteUser = (identifier: string, token?: string) => {
-    const pending = request(app.getHttpServer()).delete(`/users/${identifier}`);
-
-    return token ? pending.set('Authorization', `Bearer ${token}`) : pending;
-  };
-
-  type ListEntryCounts = {
-    books?: number;
-    movies?: number;
-    series?: number;
-    games?: number;
-  };
-
-  const seedListEntries = async (
-    user: User,
-    counts: ListEntryCounts,
-  ): Promise<void> => {
-    sequence += 1;
-
-    const books = await dataSource.getRepository(Book).save(
-      Array.from({ length: counts.books ?? 0 }, (_, index) => ({
-        title: `Seed Book ${sequence}.${index}`,
-        authors: [],
-      })),
-    );
-    const movies = await dataSource.getRepository(Movie).save(
-      Array.from({ length: counts.movies ?? 0 }, (_, index) => ({
-        title: `Seed Movie ${sequence}.${index}`,
-      })),
-    );
-    const series = await dataSource.getRepository(Series).save(
-      Array.from({ length: counts.series ?? 0 }, (_, index) => ({
-        title: `Seed Series ${sequence}.${index}`,
-      })),
-    );
-    const games = await dataSource.getRepository(Game).save(
-      Array.from({ length: counts.games ?? 0 }, (_, index) => ({
-        title: `Seed Game ${sequence}.${index}`,
-      })),
-    );
-
-    await dataSource
-      .getRepository(UserBook)
-      .save(books.map((book) => ({ userId: user.id, bookId: book.id })));
-    await dataSource
-      .getRepository(UserMovie)
-      .save(movies.map((movie) => ({ userId: user.id, movieId: movie.id })));
-    await dataSource
-      .getRepository(UserSeries)
-      .save(series.map((item) => ({ userId: user.id, seriesId: item.id })));
-    await dataSource
-      .getRepository(UserGame)
-      .save(games.map((game) => ({ userId: user.id, gameId: game.id })));
-  };
-
-  const waitForLockWaiters = async (count: number): Promise<void> => {
-    const deadline = Date.now() + 5000;
-
-    while (Date.now() < deadline) {
-      const [{ waiting }] = await dataSource.query<{ waiting: number }[]>(
-        `SELECT count(*)::int AS waiting FROM pg_stat_activity
-         WHERE datname = current_database() AND wait_event_type = 'Lock'
-           AND query ILIKE '%"user"%'`,
-      );
-
-      if (waiting >= count) {
-        return;
-      }
-
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-
-    throw new Error(`Expected ${count} requests waiting for the row lock`);
-  };
-
-  // Holds the user row lock, queues the requests behind it in the given order and then releases it.
-  const sendQueuedBehindRowLock = async (
-    id: string,
-    requests: request.Test[],
-    beforeRelease?: (queryRunner: QueryRunner) => Promise<void>,
-  ): Promise<request.Response[]> => {
-    const queryRunner = dataSource.createQueryRunner();
-    const responses: Promise<request.Response>[] = [];
-
-    await queryRunner.connect();
-    await queryRunner.startTransaction();
-
-    try {
-      await queryRunner.query(
-        'SELECT 1 FROM "user" WHERE "id" = $1 FOR UPDATE',
-        [id],
-      );
-
-      for (const pending of requests) {
-        responses.push(pending.then((response) => response));
-        await waitForLockWaiters(responses.length);
-      }
-
-      await beforeRelease?.(queryRunner);
-    } finally {
-      await queryRunner.commitTransaction();
-      await queryRunner.release();
-    }
-
-    return Promise.all(responses);
-  };
-
-  const fetchUser = async (
-    id: string,
-    token = adminToken,
-  ): Promise<ApiUser> => {
-    const response = await getUser(id, token).expect(200);
-
-    return response.body as ApiUser;
-  };
-
-  const fetchUsers = async (
-    token = adminToken,
-    query: Record<string, string> = {},
-  ): Promise<ApiUser[]> => {
-    const response = await request(app.getHttpServer())
-      .get('/users')
-      .query(query)
-      .set('Authorization', `Bearer ${token}`)
-      .expect(200);
-
-    return response.body as ApiUser[];
-  };
-
-  const searchUserIds = async (
-    search: string,
-    token = adminToken,
-  ): Promise<string[]> =>
-    (await fetchUsers(token, { search })).map(({ id }) => id);
-
-  // Visible private fields carry the stored values; hidden ones are absent as keys, not null.
-  const expectPrivateFieldsShown = (
-    body: ApiUser | undefined,
-    user: User,
-  ): void => {
-    expect(body).toMatchObject({
-      id: user.id,
-      email: user.email,
-    });
-  };
-
-  const expectPrivateFieldsHidden = (body: ApiUser): void => {
-    expect(body).not.toHaveProperty('email');
-  };
-
-  const expectViolations = (
-    response: request.Response,
-    violations: Record<string, string>,
-  ): void => {
-    expect(response.status).toBe(422);
-    expect(response.body).toEqual({
-      status: 422,
-      message: Object.values(violations)[0],
-      violations,
-    });
-  };
-
-  beforeAll(async () => {
-    originalJwtSecret = process.env.JWT_SECRET;
-    process.env.JWT_SECRET = 'users-controller-e2e-secret';
-
-    if (e2eDbConfig.database !== TEST_DB_NAME) {
-      throw new Error(
-        `E2E tests must run against test DB "${TEST_DB_NAME}". Current database is "${e2eDbConfig.database}".`,
-      );
-    }
-
-    const moduleFixture = await Test.createTestingModule({
-      imports: [UsersControllerTestModule],
-    }).compile();
-
-    app = moduleFixture.createNestApplication();
-    app.useGlobalPipes(new ApplicationValidationPipe());
-    app.useGlobalFilters(new ApiExceptionFilter());
-    await app.init();
-
-    dataSource = app.get(DataSource);
-    usersRepository = dataSource.getRepository(User);
-    jwtService = app.get(JwtService);
-    adminToken = jwtService.generateToken(
-      await seedUser({ role: UserRole.ADMIN }),
-    );
-  });
-
-  afterAll(async () => {
-    process.env.JWT_SECRET = originalJwtSecret;
-    await app?.close();
-  });
-
-  describe('GET /users/:identifier', () => {
-    it.each([UserRole.ADMIN, UserRole.USER, UserRole.GUEST])(
-      'shows %s the email of their own profile',
-      async (role) => {
-        const viewer = await seedUser({ role });
-
-        expectPrivateFieldsShown(
-          await fetchUser(viewer.id, jwtService.generateToken(viewer)),
-          viewer,
-        );
-      },
-    );
-
-    it("shows ADMIN the email of another user's profile", async () => {
-      const other = await seedUser();
-
-      expectPrivateFieldsShown(await fetchUser(other.id), other);
-    });
-
-    it('returns an empty email as null to the owner and ADMIN', async () => {
-      const user = await seedUser({ email: null });
-
-      expect(
-        await fetchUser(user.id, jwtService.generateToken(user)),
-      ).toHaveProperty('email', null);
-      expect(await fetchUser(user.id)).toHaveProperty('email', null);
-    });
-
-    it.each([UserRole.USER, UserRole.GUEST])(
-      "omits the email key of another user's profile for %s",
-      async (role) => {
-        const viewer = await seedUser({ role });
-        const other = await seedUser();
-
-        expectPrivateFieldsHidden(
-          await fetchUser(other.id, jwtService.generateToken(viewer)),
-        );
-      },
-    );
-
-    it.each([UserRole.ADMIN, UserRole.USER, UserRole.GUEST])(
-      "shows %s the updatedAt of another user's profile",
-      async (role) => {
-        const viewer = await seedUser({ role });
-        const other = await seedUser();
-
-        expect(
-          await fetchUser(other.id, jwtService.generateToken(viewer)),
-        ).toHaveProperty('updatedAt', other.updatedAt.toISOString());
-      },
-    );
-
-    it("hides another user's private fields from a demoted ADMIN on the next request with the old JWT", async () => {
-      const demoted = await seedUser({ role: UserRole.ADMIN });
-      const other = await seedUser();
-      const oldToken = jwtService.generateToken(demoted);
-
-      expectPrivateFieldsShown(await fetchUser(other.id, oldToken), other);
-
-      await changeRole(demoted.id, UserRole.USER).expect(200);
-
-      expectPrivateFieldsHidden(await fetchUser(other.id, oldToken));
-    });
-
-    it.each([UserRole.ADMIN, UserRole.USER, UserRole.GUEST])(
-      'shows %s an active profile by UUID and username',
-      async (role) => {
-        const token = jwtService.generateToken(await seedUser({ role }));
-        const active = await seedUser();
-
-        for (const identifier of [active.id, active.username!]) {
-          const response = await getUser(identifier, token).expect(200);
-
-          expect(response.body).toMatchObject({
-            id: active.id,
-            isActive: true,
-          });
-        }
-      },
-    );
-
-    it('shows ADMIN an inactive profile with isActive: false by UUID and username', async () => {
-      const inactive = await seedUser({ isActive: false });
-
-      for (const identifier of [inactive.id, inactive.username!]) {
-        const response = await getUser(identifier).expect(200);
-
-        expect(response.body).toMatchObject({
-          id: inactive.id,
-          isActive: false,
-        });
-      }
-    });
-
-    it.each([UserRole.USER, UserRole.GUEST])(
-      'answers %s about an inactive profile exactly as about a missing one, by UUID and username',
-      async (role) => {
-        const token = jwtService.generateToken(await seedUser({ role }));
-        const inactive = await seedUser({ isActive: false });
-
-        for (const [identifier, missingIdentifier] of [
-          [inactive.id, MISSING_ID],
-          [inactive.username!, MISSING_USERNAME],
-        ]) {
-          const missing = await getUser(missingIdentifier, token).expect(404);
-          const hidden = await getUser(identifier, token);
-
-          expect(missing.body).toMatchObject({ message: 'User not found' });
-          expect(hidden.status).toBe(missing.status);
-          expect(hidden.body).toEqual(missing.body);
-        }
-      },
-    );
-
-    it.each([UserRole.ADMIN, UserRole.USER, UserRole.GUEST])(
-      'answers %s with 404 "User not found" for a missing profile by UUID and username',
-      async (role) => {
-        const token = jwtService.generateToken(await seedUser({ role }));
-
-        for (const identifier of [MISSING_ID, MISSING_USERNAME]) {
-          const response = await getUser(identifier, token).expect(404);
-
-          expect(response.body).toMatchObject({
-            status: 404,
-            message: 'User not found',
-          });
-        }
-      },
-    );
-
-    it('hides an inactive profile from a demoted ADMIN on the next request with the old JWT', async () => {
-      const demoted = await seedUser({ role: UserRole.ADMIN });
-      const inactive = await seedUser({ isActive: false });
-      const oldToken = jwtService.generateToken(demoted);
-
-      await getUser(inactive.id, oldToken).expect(200);
-
-      await changeRole(demoted.id, UserRole.USER).expect(200);
-
-      for (const identifier of [inactive.id, inactive.username!]) {
-        await getUser(identifier, oldToken).expect(404);
-      }
-    });
-
-    it('rejects a deactivated owner with 401 on their own profile by UUID and username', async () => {
-      const owner = await seedUser();
-      const token = jwtService.generateToken(owner);
-
-      await getUser(owner.id, token).expect(200);
-
-      await deactivate(owner.id).expect(200);
-
-      for (const identifier of [owner.id, owner.username!]) {
-        await getUser(identifier, token).expect(401);
-      }
-    });
-  });
-
-  describe('GET /users', () => {
-    it('shows ADMIN the email of every listed user', async () => {
-      const other = await seedUser();
-      const users = await fetchUsers();
-
-      expectPrivateFieldsShown(
-        users.find(({ id }) => id === other.id),
-        other,
-      );
-      for (const user of users) {
-        expect(Object.keys(user)).toEqual(expect.arrayContaining(['email']));
-      }
-    });
-
-    it.each([UserRole.ADMIN, UserRole.USER, UserRole.GUEST])(
-      'shows %s the updatedAt of every listed user',
-      async (role) => {
-        const viewer = await seedUser({ role });
-        const other = await seedUser();
-        const users = await fetchUsers(jwtService.generateToken(viewer));
-
-        expect(users.find(({ id }) => id === other.id)).toHaveProperty(
-          'updatedAt',
-          other.updatedAt.toISOString(),
-        );
-        for (const user of users) {
-          expect(user).toHaveProperty('updatedAt');
-        }
-      },
-    );
-
-    it.each([UserRole.USER, UserRole.GUEST])(
-      'shows %s the email only in their own list item',
-      async (role) => {
-        const viewer = await seedUser({ role });
-        await seedUser();
-        const users = await fetchUsers(jwtService.generateToken(viewer));
-        const others = users.filter(({ id }) => id !== viewer.id);
-
-        expectPrivateFieldsShown(
-          users.find(({ id }) => id === viewer.id),
-          viewer,
-        );
-        expect(others.length).toBeGreaterThan(0);
-        others.forEach(expectPrivateFieldsHidden);
-      },
-    );
-
-    it('lets ADMIN find a user by part of the email', async () => {
-      const target = await seedUser({
-        email: 'lookup.target@admin-search.dev',
-      });
-
-      expect(await searchUserIds('TARGET@ADMIN-SEARCH')).toEqual([target.id]);
-    });
-
-    it.each([UserRole.USER, UserRole.GUEST])(
-      'does not let %s find users by part of an email, not even their own',
-      async (role) => {
-        const tag = role.toLowerCase();
-        const viewer = await seedUser({
-          role,
-          email: `${tag}.own@hidden-mail.dev`,
-        });
-        await seedUser({ email: `${tag}.other@hidden-mail.dev` });
-        const token = jwtService.generateToken(viewer);
-
-        expect(await searchUserIds(`${tag}.other@hidden`, token)).toEqual([]);
-        expect(await searchUserIds(`${tag}.own@hidden`, token)).toEqual([]);
-      },
-    );
-
-    it.each([UserRole.USER, UserRole.GUEST])(
-      'still lets %s find users by name and username, even an email-like one',
-      async (role) => {
-        const tag = role.toLowerCase();
-        const byName = await seedUser({ name: `Findable ${tag} name` });
-        const byUsername = await seedUser({
-          username: `Legacy.${tag}@Login.dev`,
-          email: null,
-        });
-        const token = jwtService.generateToken(await seedUser({ role }));
-
-        expect(await searchUserIds(`findable ${tag}`, token)).toEqual([
-          byName.id,
-        ]);
-        expect(await searchUserIds(`legacy.${tag}@login`, token)).toEqual([
-          byUsername.id,
-        ]);
-      },
-    );
-
-    it.each([UserRole.USER, UserRole.GUEST])(
-      'lists only active users for %s, even when asked for inactive ones',
-      async (role) => {
-        const active = await seedUser();
-        const inactive = await seedUser({ isActive: false });
-        const token = jwtService.generateToken(await seedUser({ role }));
-        const queries: Record<string, string>[] = [{}, { isActive: 'false' }];
-
-        for (const query of queries) {
-          const ids = (await fetchUsers(token, query)).map(({ id }) => id);
-
-          expect(ids).toContain(active.id);
-          expect(ids).not.toContain(inactive.id);
-        }
-      },
-    );
-
-    it('lists inactive users with isActive: false for ADMIN', async () => {
-      const inactive = await seedUser({ isActive: false });
-
-      expect(await fetchUsers()).toContainEqual(
-        expect.objectContaining({ id: inactive.id, isActive: false }),
-      );
-    });
-  });
-
-  describe('PATCH /users/:identifier', () => {
-    it('rejects clearing both identifiers and keeps the stored ones', async () => {
-      const user = await seedUser();
-
-      expectViolations(
-        await patchUser(user.id, { username: null, email: '   ' }),
-        BOTH_IDENTIFIERS_MISSING,
-      );
-      expect(await fetchUser(user.id)).toMatchObject({
-        username: user.username,
-        email: user.email,
-      });
-    });
-
-    it('clears one identifier with null while the other remains', async () => {
-      const user = await seedUser();
-
-      const response = await patchUser(user.id, { username: null }).expect(200);
-      expect(response.body).toMatchObject({
-        username: null,
-        email: user.email,
-      });
-    });
-
-    it('rejects a name-only change while the stored username is invalid', async () => {
-      const legacy = await seedUser({ username: 'legacy-user' });
-
-      expectViolations(await patchUser(legacy.id, { name: 'Only Name' }), {
-        username: USERNAME_FORMAT,
-      });
-      expect(await fetchUser(legacy.id)).toMatchObject({
-        name: legacy.name,
-        role: UserRole.USER,
-      });
-    });
-
-    it('accepts the change once the old username is fixed, or cleared while an email remains', async () => {
-      const fixed = await seedUser({ username: 'legacy-fixed' });
-      const fixedResponse = await patchUser(fixed.id, {
-        name: 'Fixed Name',
-        username: 'legacy_fixed',
-      }).expect(200);
-      expect(fixedResponse.body).toMatchObject({
-        name: 'Fixed Name',
-        username: 'legacy_fixed',
-      });
-
-      const cleared = await seedUser({ username: 'legacy-cleared' });
-      const clearedResponse = await patchUser(cleared.id, {
-        name: 'Cleared Name',
-        username: null,
-      }).expect(200);
-      expect(clearedResponse.body).toMatchObject({
-        name: 'Cleared Name',
-        username: null,
-        email: cleared.email,
-      });
-    });
-
-    it('rejects null for name and a role field', async () => {
-      const user = await seedUser();
-
-      expectViolations(await patchUser(user.id, { name: null }), {
-        name: 'name must be a string',
-      });
-      const roleResponse = await patchUser(user.id, { role: null });
-      expect(roleResponse.status).toBe(422);
-      expect(roleResponse.body.message).toBe('property role should not exist');
-      expect(await fetchUser(user.id)).toMatchObject({
-        name: user.name,
-        role: UserRole.USER,
-      });
-    });
-
-    it('checks the trimmed name length: 1 and 255 characters pass, blank and 256 fail', async () => {
-      const user = await seedUser();
-
-      const shortest = await patchUser(user.id, { name: '  N  ' }).expect(200);
-      expect(shortest.body.name).toBe('N');
-
-      const longest = await patchUser(user.id, {
-        name: ` ${'n'.repeat(255)} `,
-      }).expect(200);
-      expect(longest.body.name).toBe('n'.repeat(255));
-
-      expectViolations(await patchUser(user.id, { name: 'n'.repeat(256) }), {
-        name: 'Name must be at most 255 characters',
-      });
-      expectViolations(await patchUser(user.id, { name: '   ' }), {
-        name: 'Name is required',
-      });
-    });
-
-    it('checks the trimmed username: 1 and 50 characters pass, 51 and other characters fail', async () => {
-      const user = await seedUser();
-
-      const shortest = await patchUser(user.id, { username: ' z ' }).expect(
-        200,
-      );
-      expect(shortest.body.username).toBe('z');
-
-      const longestUsername = `Patch_${'y'.repeat(43)}8`;
-      const longest = await patchUser(user.id, {
-        username: `  ${longestUsername}  `,
-      }).expect(200);
-      expect(longest.body.username).toBe(longestUsername);
-
-      for (const username of [
-        'p'.repeat(51),
-        'with-hyphen',
-        'with space',
-        'dot.name',
-        'кириллица',
-        'at@sign.dev',
-      ]) {
-        expectViolations(await patchUser(user.id, { username }), {
-          username: USERNAME_FORMAT,
-        });
-      }
-    });
-
-    it('trims the email before checking its format and turns a blank email into null', async () => {
-      const user = await seedUser();
-
-      const trimmed = await patchUser(user.id, {
-        email: '  Patched.Email@Test.dev  ',
-      }).expect(200);
-      expect(trimmed.body.email).toBe('Patched.Email@Test.dev');
-
-      for (const email of [
-        'not-an-email',
-        'missing@tld',
-        'two@@test.dev',
-        'inner space@test.dev',
-      ]) {
-        expectViolations(await patchUser(user.id, { email }), {
-          email: EMAIL_FORMAT,
-        });
-      }
-
-      const blank = await patchUser(user.id, { email: '   ' }).expect(200);
-      expect(blank.body.email).toBeNull();
-    });
-
-    it('rejects non-string profile fields', async () => {
-      const user = await seedUser();
-
-      for (const [field, value] of [
-        ['name', 42],
-        ['username', 42],
-        ['email', 42],
-        ['email', true],
-      ] as const) {
-        expectViolations(await patchUser(user.id, { [field]: value }), {
-          [field]: `${field} must be a string`,
-        });
-      }
-    });
-
-    it('writes an empty or unchanged PATCH without touching updatedAt', async () => {
-      const user = await seedUser({
-        name: 'Same Name',
-        username: 'same_name',
-        email: 'same@test.dev',
-      });
-      const ownerToken = jwtService.generateToken(user);
-
-      for (const [body, token] of [
-        [{}, undefined],
-        [{}, ownerToken],
-        [
-          {
-            name: '  Same Name  ',
-            username: ' same_name ',
-            email: 'same@test.dev ',
-          },
-          ownerToken,
-        ],
-        [
-          {
-            name: '  Same Name  ',
-            username: ' same_name ',
-            email: 'same@test.dev ',
-          },
-          undefined,
-        ],
-      ] as const) {
-        await dataSource.query(
-          'UPDATE "user" SET "updatedAt" = $1 WHERE "id" = $2',
-          ['2001-02-03 04:05:06', user.id],
-        );
-        const { updatedAt: previousUpdatedAt, ...unchanged } = await fetchUser(
-          user.id,
-        );
-
-        const response = await patchUser(user.id, body, token).expect(200);
-        const { updatedAt, ...after } = response.body as ApiUser;
-
-        expect(after).toEqual(unchanged);
-        expect(updatedAt).toBe(previousUpdatedAt);
-      }
-    });
-
-    it('rejects an empty PATCH from another USER with 403', async () => {
-      const viewer = await seedUser();
-      const other = await seedUser();
-
-      const response = await patchUser(
-        other.id,
-        {},
-        jwtService.generateToken(viewer),
-      );
-
-      expect(response.status).toBe(403);
-      expect(response.body).toMatchObject({
-        message: 'Cannot edit this user',
-      });
-    });
-
-    it('rejects an empty owner PATCH while the stored profile is invalid', async () => {
-      const legacy = await seedUser({ username: 'legacy-owner-empty' });
-
-      expectViolations(
-        await patchUser(legacy.id, {}, jwtService.generateToken(legacy)),
-        { username: USERNAME_FORMAT },
-      );
-    });
-
-    it('rejects the owner clearing both identifiers and keeps the stored ones', async () => {
-      const owner = await seedUser();
-      const token = jwtService.generateToken(owner);
-
-      expectViolations(
-        await patchUser(owner.id, { username: null, email: '   ' }, token),
-        BOTH_IDENTIFIERS_MISSING,
-      );
-      expect(await fetchUser(owner.id)).toMatchObject({
-        username: owner.username,
-        email: owner.email,
-      });
-    });
-
-    it('rejects a name-only owner change while the stored username is invalid', async () => {
-      const legacy = await seedUser({ username: 'legacy-owner-invalid' });
-      const token = jwtService.generateToken(legacy);
-
-      expectViolations(
-        await patchUser(legacy.id, { name: 'Only Name' }, token),
-        { username: USERNAME_FORMAT },
-      );
-      expect((await fetchUser(legacy.id)).name).toBe(legacy.name);
-    });
-
-    it('trims the owner email and turns a blank one into null', async () => {
-      const owner = await seedUser();
-      const token = jwtService.generateToken(owner);
-
-      const trimmed = await patchUser(
-        owner.id,
-        { email: '  Owner.Email@Test.dev  ' },
-        token,
-      ).expect(200);
-      expect(trimmed.body.email).toBe('Owner.Email@Test.dev');
-
-      const blank = await patchUser(owner.id, { email: '   ' }, token).expect(
-        200,
-      );
-      expect(blank.body.email).toBeNull();
-    });
-
-    it('lets the owner change only the case of their own username', async () => {
-      const owner = await seedUser({ username: 'case_owner' });
-      const token = jwtService.generateToken(owner);
-
-      const response = await patchUser(
-        owner.id,
-        { username: 'Case_Owner' },
-        token,
-      ).expect(200);
-      expect(response.body.username).toBe('Case_Owner');
-    });
-
-    it("rejects the owner taking another user's username in a different case", async () => {
-      await seedUser({ username: 'taken_name' });
-      const owner = await seedUser();
-      const token = jwtService.generateToken(owner);
-
-      expectViolations(
-        await patchUser(owner.id, { username: 'Taken_Name' }, token),
-        { username: 'Username already exists' },
-      );
-      expect((await fetchUser(owner.id)).username).toBe(owner.username);
-    });
-
-    it('rejects an empty PATCH while the stored profile is invalid', async () => {
-      const legacy = await seedUser({ username: 'still-legacy' });
-
-      expectViolations(await patchUser(legacy.id, {}), {
-        username: USERNAME_FORMAT,
-      });
-    });
-
-    it('writes nothing when one of the fields is rejected', async () => {
-      const user = await seedUser();
-
-      expectViolations(
-        await patchUser(user.id, {
-          name: 'Partial Name',
-          username: 'bad-name',
-        }),
-        { username: USERNAME_FORMAT },
-      );
-      expect(await fetchUser(user.id)).toMatchObject({
-        name: user.name,
-        username: user.username,
-      });
-    });
-
-    it('maps a 23505 on the email index to 422 after rolling the write back', async () => {
-      const user = await seedUser();
-      const updateSpy = jest
-        .spyOn(EntityManager.prototype, 'update')
-        .mockRejectedValueOnce(
-          new QueryFailedError(
-            'UPDATE "user"',
-            [],
-            Object.assign(
-              new Error(
-                'duplicate key value violates unique constraint "user_email_lower_uq"',
-              ),
-              { code: '23505', constraint: 'user_email_lower_uq' },
-            ),
-          ),
-        );
-
-      try {
-        expectViolations(
-          await patchUser(user.id, {
-            name: 'Rolled Back',
-            email: 'raced@test.dev',
-          }),
-          { email: 'Email already exists' },
-        );
-      } finally {
-        updateSpy.mockRestore();
-      }
-
-      expect(await fetchUser(user.id)).toMatchObject({
-        name: user.name,
-        email: user.email,
-      });
-    });
-
-    it("rejects a new email that matches another user's old username in any case", async () => {
-      await seedUser({ username: 'Old.Login@Legacy.dev', email: null });
-      const user = await seedUser();
-
-      expectViolations(
-        await patchUser(user.id, { email: 'old.login@legacy.DEV' }),
-        { email: 'Email already exists' },
-      );
-      expect((await fetchUser(user.id)).email).toBe(user.email);
-    });
-
-    it("accepts an email equal to the user's own old username while fixing it", async () => {
-      const legacy = await seedUser({
-        username: 'Self.Login@Legacy.dev',
-        email: null,
-      });
-
-      const response = await patchUser(legacy.id, {
-        username: 'self_login',
-        email: 'self.login@legacy.dev',
-      }).expect(200);
-      expect(response.body).toMatchObject({
-        username: 'self_login',
-        email: 'self.login@legacy.dev',
-      });
-    });
-
-    type TargetKind = 'own' | 'other active' | 'other inactive' | 'missing';
-
-    it.each<[UserRole, TargetKind, number]>([
-      [UserRole.ADMIN, 'own', 200],
-      [UserRole.ADMIN, 'other active', 200],
-      [UserRole.ADMIN, 'other inactive', 200],
-      [UserRole.ADMIN, 'missing', 404],
-      [UserRole.USER, 'own', 200],
-      [UserRole.USER, 'other active', 403],
-      [UserRole.USER, 'other inactive', 404],
-      [UserRole.USER, 'missing', 404],
-      [UserRole.GUEST, 'own', 403],
-      [UserRole.GUEST, 'other active', 403],
-      [UserRole.GUEST, 'other inactive', 404],
-      [UserRole.GUEST, 'missing', 404],
-    ])(
-      'answers %s editing %s profile with %i, by UUID and username',
-      async (role, kind, expectedStatus) => {
-        const viewer = await seedUser({ role });
-        const token = jwtService.generateToken(viewer);
-        const target =
-          kind === 'own'
-            ? viewer
-            : kind === 'missing'
-              ? null
-              : await seedUser({ isActive: kind === 'other active' });
-        const identifiers: [string, string][] = target
-          ? [
-              [target.id, MISSING_ID],
-              [target.username!, MISSING_USERNAME],
-            ]
-          : [
-              [MISSING_ID, MISSING_ID],
-              [MISSING_USERNAME, MISSING_USERNAME],
-            ];
-        const name = `Edited By ${role}`;
-
-        for (const [identifier, missingIdentifier] of identifiers) {
-          const response = await patchUser(identifier, { name }, token);
-
-          expect(response.status).toBe(expectedStatus);
-          if (expectedStatus === 200) {
-            expect(response.body).toMatchObject({
-              id: target!.id,
-              name,
-              email: target!.email,
-            });
-          } else if (expectedStatus === 404) {
-            const missing = await patchUser(missingIdentifier, { name }, token);
-            expect(response.body).toEqual(missing.body);
-          } else {
-            expect(response.body).toMatchObject({
-              status: 403,
-              message: 'Cannot edit this user',
-            });
-          }
-        }
-
-        if (target && expectedStatus !== 200) {
-          expect(await fetchUser(target.id)).toMatchObject({
-            name: target.name,
-            username: target.username,
-            email: target.email,
-          });
-        }
-      },
-    );
-    it('returns 401 without a token, even for an invalid body', async () => {
-      const user = await seedUser();
-
-      for (const body of [
-        { name: 'No Token' },
-        { role: 'OWNER', password: 'x' },
-      ]) {
-        const response = await request(app.getHttpServer())
-          .patch(`/users/${user.id}`)
-          .send(body);
-
-        expect(response.status).toBe(401);
-      }
-      expect((await fetchUser(user.id)).name).toBe(user.name);
-    });
-
-    it('rejects a deactivated owner with 401 on their own profile', async () => {
-      const owner = await seedUser();
-      const token = jwtService.generateToken(owner);
-
-      await patchUser(owner.id, { name: 'Still Active' }, token).expect(200);
-      await deactivate(owner.id).expect(200);
-
-      await patchUser(owner.id, { name: 'After Deactivation' }, token).expect(
-        401,
-      );
-      expect((await fetchUser(owner.id)).name).toBe('Still Active');
-    });
-
-    it.each([UserRole.ADMIN, UserRole.USER, UserRole.GUEST])(
-      'rejects any role field from %s on every kind of target with 422',
-      async (viewerRole) => {
-        const viewer = await seedUser({ role: viewerRole });
-        const token = jwtService.generateToken(viewer);
-        const other = await seedUser();
-        const inactive = await seedUser({ isActive: false });
-        const targets = [viewer, other, inactive];
-
-        for (const role of [UserRole.USER, UserRole.ADMIN, null, 'OWNER']) {
-          for (const { id } of [...targets, { id: MISSING_ID }]) {
-            const response = await patchUser(id, { role }, token);
-
-            expect(response.status).toBe(422);
-            expect(response.body.message).toBe(
-              'property role should not exist',
-            );
-          }
-        }
-
-        for (const target of targets) {
-          expect(await fetchUser(target.id)).toMatchObject({
-            name: target.name,
-            role: target.role,
-          });
-        }
-      },
-    );
-
-    it('rejects unknown and non-editable fields from the owner', async () => {
-      const owner = await seedUser();
-      const token = jwtService.generateToken(owner);
-
-      for (const body of [{ password: 'new-password' }, { isActive: false }]) {
-        const response = await patchUser(owner.id, body, token);
-        expect(response.status).toBe(422);
-      }
-      expect(await fetchUser(owner.id)).toMatchObject({
-        name: owner.name,
-        isActive: true,
-      });
-    });
-
-    it('forbids a demoted owner on the next PATCH with the old JWT', async () => {
-      const owner = await seedUser();
-      const token = jwtService.generateToken(owner);
-
-      await patchUser(owner.id, { name: 'Before Demotion' }, token).expect(200);
-      await changeRole(owner.id, UserRole.GUEST).expect(200);
-
-      const response = await patchUser(
-        owner.id,
-        { name: 'After Demotion' },
-        token,
-      );
-
-      expect(response.status).toBe(403);
-      expect(response.body).toMatchObject({
-        message: 'Cannot edit this user',
-      });
-      expect((await fetchUser(owner.id)).name).toBe('Before Demotion');
-    });
-
-    it('maps a 23505 on the username index to 422 on the owner path', async () => {
-      const owner = await seedUser();
-      const token = jwtService.generateToken(owner);
-      const updateSpy = jest
-        .spyOn(EntityManager.prototype, 'update')
-        .mockRejectedValueOnce(
-          new QueryFailedError(
-            'UPDATE "user"',
-            [],
-            Object.assign(
-              new Error(
-                'duplicate key value violates unique constraint "user_username_lower_uq"',
-              ),
-              { code: '23505', constraint: 'user_username_lower_uq' },
-            ),
-          ),
-        );
-
-      try {
-        expectViolations(
-          await patchUser(
-            owner.id,
-            { name: 'Rolled Back', username: 'raced_owner' },
-            token,
-          ),
-          { username: 'Username already exists' },
-        );
-      } finally {
-        updateSpy.mockRestore();
-      }
-
-      expect(await fetchUser(owner.id)).toMatchObject({
-        name: owner.name,
-        username: owner.username,
-      });
-    });
-  });
-
-  describe('PATCH /users/:identifier/role and /users/:identifier/deactivate', () => {
-    it('reject role change and deactivation until the stored profile is fixed', async () => {
-      const legacy = await seedUser({ username: 'legacy-role-target' });
-
-      expectViolations(await changeRole(legacy.id, UserRole.GUEST), {
-        username: USERNAME_FORMAT,
-      });
-      expectViolations(await deactivate(legacy.id), {
-        username: USERNAME_FORMAT,
-      });
-      expect(await fetchUser(legacy.id)).toMatchObject({
-        role: UserRole.USER,
-        isActive: true,
-      });
-
-      await patchUser(legacy.id, { username: 'legacy_role_target' }).expect(
-        200,
-      );
-
-      const roleResponse = await changeRole(legacy.id, UserRole.GUEST).expect(
-        200,
-      );
-      expect(roleResponse.body).toMatchObject({ role: UserRole.GUEST });
-
-      const deactivateResponse = await deactivate(legacy.id).expect(200);
-      expect(deactivateResponse.body).toMatchObject({
-        isActive: false,
-        role: UserRole.GUEST,
-      });
-    });
-  });
-
-  describe('GET /users/:identifier/deletion-summary', () => {
-    it('returns the counts of the user list entries of every kind, by UUID and username', async () => {
-      const user = await seedUser();
-      await seedListEntries(user, { books: 2, movies: 1, series: 3, games: 4 });
-
-      for (const identifier of [user.id, user.username!]) {
-        const response = await getSummary(identifier, adminToken).expect(200);
-
-        expect(response.body).toEqual({
-          books: 2,
-          movies: 1,
-          series: 3,
-          games: 4,
-        });
-      }
-    });
-
-    it('does not count the list entries of other users', async () => {
-      const user = await seedUser();
-      const other = await seedUser();
-      await seedListEntries(user, { books: 1 });
-      await seedListEntries(other, { movies: 2, series: 1, games: 3 });
-
-      const response = await getSummary(user.id, adminToken).expect(200);
-
-      expect(response.body).toEqual({
-        books: 1,
-        movies: 0,
-        series: 0,
-        games: 0,
-      });
-    });
-
-    it('returns zeros for a user without list entries', async () => {
-      const user = await seedUser();
-
-      const response = await getSummary(user.id, adminToken).expect(200);
-
-      expect(response.body).toEqual({
-        books: 0,
-        movies: 0,
-        series: 0,
-        games: 0,
-      });
-    });
-
-    it('returns 401 without a token', async () => {
-      const user = await seedUser();
-
-      const response = await getSummary(user.id).expect(401);
-
-      expect(response.body).toMatchObject({ status: 401 });
-      expect(typeof response.body.message).toBe('string');
-    });
-
-    it.each([UserRole.USER, UserRole.GUEST])(
-      'returns 403 for %s',
-      async (role) => {
-        const viewer = await seedUser({ role });
-        const user = await seedUser();
-
-        const response = await getSummary(
-          user.id,
-          jwtService.generateToken(viewer),
-        ).expect(403);
-
-        expect(response.body).toMatchObject({
-          status: 403,
-          message: 'Admin access required',
-        });
-      },
-    );
-
-    it('returns 404 for a missing user by UUID and username', async () => {
-      for (const identifier of [MISSING_ID, MISSING_USERNAME]) {
-        const response = await getSummary(identifier, adminToken).expect(404);
-
-        expect(response.body).toMatchObject({
-          status: 404,
-          message: 'User not found',
-        });
-      }
-    });
-
-    it('returns 409 when ADMIN asks for their own summary', async () => {
-      const admin = await seedUser({ role: UserRole.ADMIN });
-      const token = jwtService.generateToken(admin);
-
-      for (const identifier of [admin.id, admin.username!]) {
-        const response = await getSummary(identifier, token).expect(409);
-
-        expect(response.body).toMatchObject({
-          status: 409,
-          message: 'Cannot delete self',
-        });
-      }
-    });
-  });
-
-  describe('DELETE /users/:identifier', () => {
-    const listEntryCount = async (userId: string): Promise<number> => {
-      const counts = await Promise.all(
-        [UserBook, UserMovie, UserSeries, UserGame].map((entity) =>
-          dataSource.getRepository(entity).count({ where: { userId } }),
-        ),
-      );
-
-      return counts.reduce((total, count) => total + count, 0);
-    };
-
-    it("removes all of the user's list entries together with the user, by UUID and username", async () => {
-      for (const useUsername of [false, true]) {
-        const user = await seedUser();
-        await seedListEntries(user, {
-          books: 2,
-          movies: 1,
-          series: 3,
-          games: 4,
-        });
-
-        await deleteUser(
-          useUsername ? user.username! : user.id,
-          adminToken,
-        ).expect(200);
-
-        expect(await listEntryCount(user.id)).toBe(0);
-      }
-    });
-
-    it("keeps other users' list entries and the catalog rows", async () => {
-      const user = await seedUser();
-      const other = await seedUser();
-      await seedListEntries(user, { books: 1, movies: 1, series: 1, games: 1 });
-      await seedListEntries(other, {
-        books: 1,
-        movies: 1,
-        series: 1,
-        games: 1,
-      });
-      const catalogCounts = async () =>
-        Promise.all(
-          [Book, Movie, Series, Game].map((entity) =>
-            dataSource.getRepository(entity).count(),
-          ),
-        );
-      const before = await catalogCounts();
-
-      await deleteUser(user.id, adminToken).expect(200);
-
-      expect(await listEntryCount(other.id)).toBe(4);
-      expect(await catalogCounts()).toEqual(before);
-    });
-
-    it('answers 404 on the profile and the deletion summary of a deleted user', async () => {
-      const user = await seedUser();
-
-      await deleteUser(user.id, adminToken).expect(200);
-
-      for (const identifier of [user.id, user.username!]) {
-        await getUser(identifier, adminToken).expect(404);
-        const response = await getSummary(identifier, adminToken).expect(404);
-
-        expect(response.body).toMatchObject({
-          status: 404,
-          message: 'User not found',
-        });
-      }
-    });
-
-    it('returns 401 without a token', async () => {
-      const user = await seedUser();
-
-      const response = await deleteUser(user.id).expect(401);
-
-      expect(response.body).toMatchObject({ status: 401 });
-      expect(typeof response.body.message).toBe('string');
-      expect(await fetchUser(user.id)).toMatchObject({ id: user.id });
-    });
-
-    it.each([UserRole.USER, UserRole.GUEST])(
-      'returns 403 for %s and keeps the target',
-      async (role) => {
-        const viewer = await seedUser({ role });
-        const user = await seedUser();
-
-        const response = await deleteUser(
-          user.id,
-          jwtService.generateToken(viewer),
-        ).expect(403);
-
-        expect(response.body).toMatchObject({
-          status: 403,
-          message: 'Admin access required',
-        });
-        expect(await fetchUser(user.id)).toMatchObject({ id: user.id });
-      },
-    );
-
-    it('returns 404 for a missing user by UUID and username', async () => {
-      for (const identifier of [MISSING_ID, MISSING_USERNAME]) {
-        const response = await deleteUser(identifier, adminToken).expect(404);
-
-        expect(response.body).toMatchObject({
-          status: 404,
-          message: 'User not found',
-        });
-      }
-    });
-
-    it('returns 409 when ADMIN deletes themselves and keeps the profile', async () => {
-      const admin = await seedUser({ role: UserRole.ADMIN });
-      const token = jwtService.generateToken(admin);
-
-      for (const identifier of [admin.id, admin.username!]) {
-        const response = await deleteUser(identifier, token).expect(409);
-
-        expect(response.body).toMatchObject({
-          status: 409,
-          message: 'Cannot delete self',
-        });
-      }
-      expect(await fetchUser(admin.id)).toMatchObject({ id: admin.id });
-    });
-  });
-
-  describe('concurrent edits of one user', () => {
-    it('keeps the changes of different fields from parallel PATCH requests', async () => {
-      const user = await seedUser();
-
-      const [nameResponse, emailResponse] = await sendQueuedBehindRowLock(
-        user.id,
-        [
-          patchUser(user.id, { name: 'Parallel Name' }),
-          patchUser(user.id, { email: 'parallel@test.dev' }),
-        ],
-      );
-
-      expect(nameResponse.status).toBe(200);
-      expect(emailResponse.status).toBe(200);
-      expect(emailResponse.body).toMatchObject({
-        name: 'Parallel Name',
-        email: 'parallel@test.dev',
-      });
-      expect(await fetchUser(user.id)).toMatchObject({
-        name: 'Parallel Name',
-        email: 'parallel@test.dev',
-      });
-    });
-
-    it('keeps one identifier when parallel requests clear username and email', async () => {
-      const user = await seedUser();
-
-      const [usernameResponse, emailResponse] = await sendQueuedBehindRowLock(
-        user.id,
-        [
-          patchUser(user.id, { username: null }),
-          patchUser(user.id, { email: null }),
-        ],
-      );
-
-      expect(usernameResponse.status).toBe(200);
-      expectViolations(emailResponse, BOTH_IDENTIFIERS_MISSING);
-      expect(await fetchUser(user.id)).toMatchObject({
-        username: null,
-        email: user.email,
-      });
-    });
-
-    it('keeps a name change and a parallel role change', async () => {
-      const user = await seedUser();
-
-      const responses = await sendQueuedBehindRowLock(user.id, [
-        patchUser(user.id, { name: 'Renamed Before Role Change' }),
-        changeRole(user.id, UserRole.GUEST),
-      ]);
-
-      expect(responses.map(({ status }) => status)).toEqual([200, 200]);
-      expect(await fetchUser(user.id)).toMatchObject({
-        name: 'Renamed Before Role Change',
-        role: UserRole.GUEST,
-      });
-    });
-
-    it('keeps a deactivation and a parallel name change', async () => {
-      const user = await seedUser();
-
-      const responses = await sendQueuedBehindRowLock(user.id, [
-        deactivate(user.id),
-        patchUser(user.id, { name: 'Renamed After Deactivation' }),
-      ]);
-
-      expect(responses.map(({ status }) => status)).toEqual([200, 200]);
-      expect(await fetchUser(user.id)).toMatchObject({
-        name: 'Renamed After Deactivation',
-        isActive: false,
-      });
-    });
-
-    it.each(['admin', 'owner'] as const)(
-      'keeps editing the same row by UUID when its username changes mid-request (%s)',
-      async (actorKind) => {
-        const raceName = `race_target_${actorKind}`;
-        const target = await seedUser({ username: raceName });
-        const other = await seedUser();
-        const token =
-          actorKind === 'owner' ? jwtService.generateToken(target) : adminToken;
-
-        const [response] = await sendQueuedBehindRowLock(
-          target.id,
-          [patchUser(raceName, { name: 'Renamed' }, token)],
-          async (queryRunner) => {
-            await queryRunner.query(
-              'UPDATE "user" SET "username" = $1 WHERE "id" = $2',
-              [`${raceName}_old`, target.id],
-            );
-            await queryRunner.query(
-              'UPDATE "user" SET "username" = $1 WHERE "id" = $2',
-              [raceName, other.id],
-            );
-          },
-        );
-
-        expect(response.status).toBe(200);
-        expect(response.body).toMatchObject({
-          id: target.id,
-          name: 'Renamed',
-          username: `${raceName}_old`,
-        });
-        expect(await fetchUser(other.id)).toMatchObject({
-          name: other.name,
-          username: raceName,
-        });
-      },
-    );
-  });
-
-  describe('guest account', () => {
-    const guestLogin = async (): Promise<string> => {
-      const response = await request(app.getHttpServer())
-        .post('/auth/guest')
-        .expect(200);
-
-      return response.body.token as string;
-    };
-
-    const expectConflict = (response: request.Response, message: string) => {
-      expect(response.status).toBe(409);
-      expect(response.body).toEqual({ status: 409, message, violations: {} });
-    };
-
-    beforeAll(async () => {
-      const queryRunner = dataSource.createQueryRunner();
-
-      try {
-        await new GuestAccount1793042069400().up(queryRunner);
-      } finally {
-        await queryRunner.release();
-      }
-    });
-
-    afterEach(async () => {
-      await usersRepository.update(GUEST_USER_ID, { isActive: true });
-    });
-
-    it('shows the guest account in the list and the profile like a regular user', async () => {
-      const guestToken = await guestLogin();
-
-      const list = await fetchUsers(guestToken);
-      expect(list.map(({ id }) => id)).toContain(GUEST_USER_ID);
-
-      const profile = await getUser('guest', guestToken).expect(200);
-      expect(profile.body).toMatchObject({
-        id: GUEST_USER_ID,
-        username: 'guest',
-        name: 'Гость',
-        role: UserRole.GUEST,
-        isActive: true,
-      });
-    });
-
-    it('rejects a role change of the guest account by UUID and username with 409', async () => {
-      for (const identifier of [GUEST_USER_ID, 'guest']) {
-        expectConflict(
-          await changeRole(identifier, UserRole.USER),
-          'Cannot change guest account role',
-        );
-      }
-
-      expect((await fetchUser(GUEST_USER_ID)).role).toBe(UserRole.GUEST);
-    });
-
-    it('rejects the deletion and the deletion summary of the guest account with 409', async () => {
-      for (const identifier of [GUEST_USER_ID, 'guest']) {
-        expectConflict(
-          await getSummary(identifier, adminToken),
-          'Cannot delete guest account',
-        );
-        expectConflict(
-          await deleteUser(identifier, adminToken),
-          'Cannot delete guest account',
-        );
-      }
-
-      await getUser(GUEST_USER_ID).expect(200);
-    });
-
-    it('rejects editing the guest profile by UUID and username with 409', async () => {
-      for (const identifier of [GUEST_USER_ID, 'guest']) {
-        expectConflict(
-          await patchUser(identifier, { name: 'Renamed Guest' }),
-          'Cannot edit guest account',
-        );
-      }
-
-      expect((await fetchUser(GUEST_USER_ID)).name).toBe('Гость');
-    });
-
-    it('lets ADMIN deactivate the guest account and rejects its issued token afterwards', async () => {
-      const guestToken = await guestLogin();
-
-      const response = await deactivate('guest').expect(200);
-
-      expect(response.body).toMatchObject({
-        id: GUEST_USER_ID,
-        isActive: false,
-      });
-      await request(app.getHttpServer())
-        .get('/users')
-        .set('Authorization', `Bearer ${guestToken}`)
-        .expect(401);
-      await getUser('guest', guestToken).expect(401);
-    });
-
-    it('keeps another user with the GUEST role editable and deletable', async () => {
-      const user = await seedUser({ role: UserRole.GUEST });
-
-      await patchUser(user.id, { name: 'Edited Guest Role' }).expect(200);
-      await changeRole(user.id, UserRole.USER).expect(200);
-      await changeRole(user.id, UserRole.GUEST).expect(200);
-      await getSummary(user.id, adminToken).expect(200);
-      await deleteUser(user.id, adminToken).expect(200);
-    });
-  });
-});
-
-@Module({
-  imports: [
-    TypeOrmModule.forRoot(e2eDbConfig),
-    TypeOrmModule.forFeature([
-      UserBook,
-      UserMovie,
-      UserSeries,
-      UserGame,
-      Book,
-      Author,
-    ]),
-    AuthModule,
-    UsersModule,
-  ],
-  providers: [AuthMiddleware],
-})
-class UsersE2ETestModule implements NestModule {
-  configure(consumer: MiddlewareConsumer): void {
-    consumer
-      .apply(AuthMiddleware)
-      .forRoutes(
-        { path: 'users', method: RequestMethod.ALL },
-        { path: 'users/(.*)', method: RequestMethod.ALL },
-      );
-  }
 }
 
-describe('Users Module E2E Tests', () => {
-  type ApiUser = {
-    id: string;
-    username: string | null;
-    email: string | null;
-    role: UserRole;
-    isActive: boolean;
-  };
+interface UserFilters {
+  search?: string;
+  role?: string;
+  isActive?: string | boolean;
+}
 
-  const extractUsers = (body: unknown): ApiUser[] => {
-    return body as ApiUser[];
-  };
+type ListedProfile = Omit<Profile, 'email'> & { email?: string | null };
 
-  let app: INestApplication;
-  let usersRepository: Repository<User>;
-  let jwtService: JwtService;
-  let testUser: User;
-  let adminUser: User;
-  let guestUser: User;
-  let inactiveUser: User;
-  let numericUsernameUser: User;
-  let uuidLikeUsernameUser: User;
-  let userToken: string;
-  let adminToken: string;
-  let guestToken: string;
-  let userBooksRepository: Repository<UserBook>;
-  let userMoviesRepository: Repository<UserMovie>;
-  let userSeriesRepository: Repository<UserSeries>;
-  let userGamesRepository: Repository<UserGame>;
-  let booksRepository: Repository<Book>;
+type Changes = Partial<
+  Pick<Profile, 'name' | 'username' | 'email' | 'role' | 'isActive'>
+>;
+type Identifier = 'UUID' | 'username';
+
+const identifiers: Identifier[] = ['UUID', 'username'];
+const missing = [MISSING_ID, 'missing_user'];
+const readers = ['user', 'guest'] as const;
+const viewers = ['admin', ...readers] as const;
+const instant: unknown = expect.stringMatching(
+  /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/,
+);
+const usernameFormat =
+  'Username must contain 1 to 50 Latin letters, digits or underscores';
+const usernameTaken = 'Username already exists';
+const emailTaken = 'Email already exists';
+const emailFormat = 'Email must be a valid email address';
+const requiredIdentifier = 'Username or email is required';
+
+function error(
+  status: number,
+  message: string,
+  violations: Record<string, string> = {},
+) {
+  return { status, message, violations };
+}
+
+function invalid(violations: Record<string, string>) {
+  return error(422, Object.values(violations)[0], violations);
+}
+
+function unexpectedField(field: string) {
+  return invalid({ property: `property ${field} should not exist` });
+}
+
+const noIdentifier = invalid({
+  username: requiredIdentifier,
+  email: requiredIdentifier,
+});
+const notFound = error(404, 'User not found');
+const noToken = error(401, 'Authorization token required');
+const inactiveToken = error(401, 'User not found or inactive');
+const adminRequired = error(403, 'Admin access required');
+const cannotEdit = error(403, 'Cannot edit this user');
+const cannotDeleteSelf = error(409, 'Cannot delete self');
+const cannotDeleteGuest = error(409, 'Cannot delete guest account');
+const emptySummary = { books: 0, movies: 0, series: 0, games: 0 };
+const fullSummary = { books: 2, movies: 1, series: 3, games: 4 };
+
+function identify(user: Pick<Profile, 'id' | 'username'>, by: Identifier) {
+  if (by === 'UUID') return user.id;
+  if (user.username === null) throw new Error('Для запроса нужен username');
+  return user.username.toUpperCase();
+}
+
+function publicProfile({
+  id,
+  name,
+  username,
+  role,
+  isActive,
+  createdAt,
+  updatedAt,
+}: Profile) {
+  return { id, name, username, role, isActive, createdAt, updatedAt };
+}
+
+function ownProfile({ id, name, username, email, role }: Actor) {
+  return {
+    id,
+    name,
+    username,
+    email,
+    role,
+    isActive: true,
+    createdAt: instant,
+    updatedAt: instant,
+  };
+}
+
+describe('UsersController (e2e)', () => {
+  let api: TestApi;
+  let actors: Actors;
+  let personalGuest: Actor;
+  let noEmail: Actor;
+
+  // Профили без входа описаны рядом со сценариями и создаются одной вставкой в beforeAll.
+  const fixtures: Profile[] = [];
+
+  function prepareProfile<T extends string | null>(
+    username: T,
+    fields: Partial<Omit<Profile, 'username'>> = {},
+  ) {
+    const profile = {
+      id: randomUUID(),
+      username,
+      name: `Профиль ${username}`,
+      email: `${username}@profiles.dev`,
+      role: UserRole.USER,
+      isActive: true,
+      createdAt: '2021-01-01T10:00:00.000Z',
+      updatedAt: '2022-01-02T11:00:00.000Z',
+      ...fields,
+    };
+    fixtures.push(profile);
+    return profile;
+  }
+
+  const active = prepareProfile('BirchLake', {
+    name: 'Northgate Meadow',
+    email: 'secret.Mail@private.dev',
+  });
+  const inactive = prepareProfile('Dormant', {
+    name: 'Northgate Hidden',
+    isActive: false,
+    createdAt: '2021-02-01T10:00:00.000Z',
+  });
+  const otherAdmin = prepareProfile('NorthAdmin', {
+    name: 'Northgate Staff',
+    role: UserRole.ADMIN,
+    email: null,
+    createdAt: '2021-03-01T10:00:00.000Z',
+  });
+  const oldLogin = prepareProfile('Legacy.Login@Archive.dev', {
+    name: 'Архив',
+    email: null,
+  });
+
+  const withoutLogin = prepareProfile(null, {
+    name: 'Только почта',
+    email: 'only_mail@profiles.dev',
+  });
+
+  const populated = prepareProfile('summary_populated');
+  const partial = prepareProfile('summary_partial', { isActive: false });
+  const summaryVisitor = prepareProfile('summary_visitor', {
+    role: UserRole.GUEST,
+  });
+  const protectedUser = prepareProfile('protected_account');
+  const byId = prepareProfile('delete_by_uuid');
+  const byLogin = prepareProfile('delete_by_name', { isActive: false });
+  const withCatalog = prepareProfile('delete_with_catalog');
+  const survivor = prepareProfile('surviving_owner');
+
+  const kinds = ['books', 'movies', 'series', 'games'] as const;
+  type Catalog = Record<
+    (typeof kinds)[number],
+    { id: string; title: string }[]
+  >;
+
+  async function addEntries(userId: string, catalog: Catalog) {
+    await api.db
+      .getRepository(UserBook)
+      .save(
+        catalog.books.map(({ id }) => ({ userId, bookId: id, rating: 80 })),
+      );
+    await api.db
+      .getRepository(UserMovie)
+      .save(
+        catalog.movies.map(({ id }) => ({ userId, movieId: id, rating: 70 })),
+      );
+    await api.db
+      .getRepository(UserSeries)
+      .save(
+        catalog.series.map(({ id }) => ({ userId, seriesId: id, rating: 60 })),
+      );
+    await api.db
+      .getRepository(UserGame)
+      .save(
+        catalog.games.map(({ id }) => ({ userId, gameId: id, rating: 50 })),
+      );
+  }
+
+  async function prepareLists(userId: string, counts = fullSummary) {
+    const titles = (kind: keyof Catalog) =>
+      Array.from({ length: counts[kind] }, (_, index) => ({
+        title: `${kind} ${userId} ${index}`,
+      }));
+    const catalog: Catalog = {
+      books: await api.db.getRepository(Book).save(titles('books')),
+      movies: await api.db.getRepository(Movie).save(titles('movies')),
+      series: await api.db.getRepository(Series).save(titles('series')),
+      games: await api.db.getRepository(Game).save(titles('games')),
+    };
+    await addEntries(userId, catalog);
+    return catalog;
+  }
+
+  async function createEditors() {
+    const account = (username: string, role = UserRole.USER) =>
+      createActor(api, { username, role });
+    return {
+      owner: await account('profile_owner'),
+      legacyOwner: await account('legacy-owner'),
+      emailOwner: await account('email_owner'),
+      blankEmailOwner: await account('blank_owner'),
+      caseOwner: await account('case_owner'),
+      renamed: await account('former_login'),
+      demoted: await account('demoted_owner'),
+      disabled: await account('disabled_owner'),
+      self: {
+        UUID: {
+          user: await account('edit_self_user_id'),
+          admin: await account('edit_self_admin_id', UserRole.ADMIN),
+        },
+        username: {
+          user: await account('edit_self_user_login'),
+          admin: await account('edit_self_admin_login', UserRole.ADMIN),
+        },
+      },
+      claimants: {
+        username: await account('claim_owner_username'),
+        email: await account('claim_owner_email'),
+      },
+      renaming: {
+        owner: await account('race_target_owner'),
+        admin: await account('race_target_admin'),
+      },
+    };
+  }
+
+  async function createRoleActors() {
+    const admin = (username: string) =>
+      createActor(api, { username, role: UserRole.ADMIN });
+    return {
+      changing: await createActor(api, { username: 'live_changes' }),
+      demoted: await admin('private_demotion'),
+      formerAdmin: await admin('inactive_demotion'),
+      self: await admin('self_demotion'),
+    };
+  }
+
+  async function createListFixtures() {
+    await prepareLists(populated.id);
+    await prepareLists(partial.id, { ...emptySummary, books: 1 });
+    await prepareLists(summaryVisitor.id, { ...emptySummary, games: 2 });
+    await prepareLists(protectedUser.id);
+    await prepareLists(byId.id);
+    await prepareLists(byLogin.id);
+    const catalog = await prepareLists(withCatalog.id, {
+      books: 2,
+      movies: 2,
+      series: 2,
+      games: 2,
+    });
+    await addEntries(survivor.id, {
+      books: catalog.books.slice(0, 1),
+      movies: catalog.movies.slice(0, 1),
+      series: catalog.series.slice(0, 1),
+      games: catalog.games.slice(0, 1),
+    });
+    return catalog;
+  }
+
+  let editors: Awaited<ReturnType<typeof createEditors>>;
+  let roleActors: Awaited<ReturnType<typeof createRoleActors>>;
+  let activityActors: { disabled: Actor; restored: Actor };
+  let deleted: Actor;
+  let catalog: Catalog;
 
   beforeAll(async () => {
-    process.env.JWT_SECRET = 'test-secret-key-for-e2e-tests';
-
-    const moduleFixture: TestingModule = await Test.createTestingModule({
-      imports: [UsersE2ETestModule],
-    }).compile();
-
-    app = moduleFixture.createNestApplication();
-    app.useGlobalPipes(new ApplicationValidationPipe());
-    await app.init();
-
-    usersRepository = moduleFixture.get<Repository<User>>(
-      getRepositoryToken(User),
-    );
-    jwtService = moduleFixture.get<JwtService>(JwtService);
-    userBooksRepository = moduleFixture.get<Repository<UserBook>>(
-      getRepositoryToken(UserBook),
-    );
-    userMoviesRepository = moduleFixture.get<Repository<UserMovie>>(
-      getRepositoryToken(UserMovie),
-    );
-    userSeriesRepository = moduleFixture.get<Repository<UserSeries>>(
-      getRepositoryToken(UserSeries),
-    );
-    userGamesRepository = moduleFixture.get<Repository<UserGame>>(
-      getRepositoryToken(UserGame),
-    );
-    booksRepository = moduleFixture.get<Repository<Book>>(
-      getRepositoryToken(Book),
-    );
-
-    // Create test users
-    testUser = usersRepository.create({
-      id: '550e8400-e29b-41d4-a716-446655440001',
-      username: 'testuser',
-      email: 'test@example.com',
-      name: 'Test User',
-      passwordHash: '$2b$10$hash',
-      role: UserRole.USER,
-      isActive: true,
-    });
-
-    adminUser = usersRepository.create({
-      id: '550e8400-e29b-41d4-a716-446655440002',
-      username: 'admin',
-      email: 'admin@example.com',
-      name: 'ADMINADMIN User',
-      passwordHash: '$2b$10$hash',
-      role: UserRole.ADMIN,
-      isActive: true,
-    });
-
-    guestUser = usersRepository.create({
-      id: '550e8400-e29b-41d4-a716-446655440003',
-      username: 'guest_user',
-      email: 'guest@example.com',
-      name: 'Guest User',
-      passwordHash: '$2b$10$hash',
+    api = await startApi();
+    actors = await createActors(api);
+    personalGuest = await createActor(api, {
+      username: 'PrivateReader',
+      email: 'visitor@private.dev',
       role: UserRole.GUEST,
-      isActive: true,
     });
-
-    inactiveUser = usersRepository.create({
-      id: '550e8400-e29b-41d4-a716-446655440004',
-      username: 'inactiveuser',
-      email: 'inactive@example.com',
-      name: 'Inactive User',
-      passwordHash: '$2b$10$hash',
-      role: UserRole.USER,
-      isActive: false,
+    noEmail = await createActor(api, {
+      username: 'without_email',
+      email: null,
     });
-
-    numericUsernameUser = usersRepository.create({
-      id: '550e8400-e29b-41d4-a716-446655440005',
-      username: '12345',
-      email: 'numeric@example.com',
-      name: 'Numeric Username',
-      passwordHash: '$2b$10$hash',
-      role: UserRole.USER,
-      isActive: true,
-    });
-
-    uuidLikeUsernameUser = usersRepository.create({
-      id: '550e8400-e29b-41d4-a716-446655440006',
-      username: '11111111-1111-4111-8111-111111111111',
-      email: 'uuid-like@example.com',
-      name: 'UUID-like Username',
-      passwordHash: '$2b$10$hash',
-      role: UserRole.USER,
-      isActive: true,
-    });
-
-    await usersRepository.save([
-      testUser,
-      adminUser,
-      guestUser,
-      inactiveUser,
-      numericUsernameUser,
-      uuidLikeUsernameUser,
-    ]);
-
-    userToken = jwtService.generateToken(testUser);
-    adminToken = jwtService.generateToken(adminUser);
-    guestToken = jwtService.generateToken(guestUser);
+    editors = await createEditors();
+    roleActors = await createRoleActors();
+    activityActors = {
+      disabled: await createActor(api, {
+        username: 'disabled',
+        role: UserRole.ADMIN,
+      }),
+      restored: await createActor(api, { username: 'restored' }),
+    };
+    deleted = await createActor(api, { username: 'deletedaccount' });
+    await api.db.getRepository(User).insert(
+      fixtures.map(({ createdAt, updatedAt, ...profile }) => ({
+        ...profile,
+        passwordHash: '!',
+        createdAt: new Date(createdAt),
+        updatedAt: new Date(updatedAt),
+      })),
+    );
+    catalog = await createListFixtures();
   });
 
   afterAll(async () => {
-    await app.close();
+    await api?.close();
   });
 
+  const profile = (identifier: string, viewer = actors.admin) =>
+    request(api.server)
+      .get(`/users/${encodeURIComponent(identifier)}`)
+      .auth(viewer.token, { type: 'bearer' });
+
+  const list = (viewer: Actor, query: UserFilters = {}) =>
+    request(api.server)
+      .get('/users')
+      .auth(viewer.token, { type: 'bearer' })
+      .query(query);
+
+  const edit = (identifier: string, body: object, editor = actors.admin) =>
+    request(api.server)
+      .patch(`/users/${encodeURIComponent(identifier)}`)
+      .auth(editor.token, { type: 'bearer' })
+      .send(body);
+
+  const changeRole = (
+    identifier: string,
+    role: UserRole,
+    editor = actors.admin,
+  ) =>
+    request(api.server)
+      .patch(`/users/${identifier}/role`)
+      .auth(editor.token, { type: 'bearer' })
+      .send({ role });
+
+  const deactivate = (identifier: string, editor = actors.admin) =>
+    request(api.server)
+      .patch(`/users/${identifier}/deactivate`)
+      .auth(editor.token, { type: 'bearer' });
+
+  const summary = (identifier: string, viewer = actors.admin) =>
+    request(api.server)
+      .get(`/users/${identifier}/deletion-summary`)
+      .auth(viewer.token, { type: 'bearer' });
+
+  const remove = (identifier: string, editor = actors.admin) =>
+    request(api.server)
+      .delete(`/users/${identifier}`)
+      .auth(editor.token, { type: 'bearer' });
+
+  async function read(id: string) {
+    const response = await profile(id).expect(200);
+    return response.body as Profile;
+  }
+
+  async function expectSaved(
+    response: request.Response,
+    original: Profile,
+    changes: Changes,
+  ) {
+    expect(response.status).toBe(200);
+    expect(response.body).toStrictEqual({
+      ...original,
+      ...changes,
+      updatedAt: instant,
+    });
+    expect(await read(original.id)).toStrictEqual(response.body);
+  }
+
+  function requiresSession(send: () => request.Test) {
+    it('возвращает 401 без токена', async () => {
+      await send().expect(401, noToken);
+    });
+
+    it('возвращает 401 с истёкшим токеном администратора', async () => {
+      await send()
+        .auth(expiredToken(actors.admin), { type: 'bearer' })
+        .expect(401, error(401, 'Token expired'));
+    });
+  }
+
   describe('GET /users/:identifier', () => {
-    it('should get user by UUID', () => {
-      return request(app.getHttpServer())
-        .get(`/users/${testUser.id}`)
-        .set('Authorization', `Bearer ${userToken}`)
-        .expect(200)
-        .expect((res) => {
-          expect(res.body.id).toBe(testUser.id);
-          expect(res.body.username).toBe('testuser');
-        });
+    const numeric = prepareProfile('12345');
+    const uuidLogin = prepareProfile('11111111-1111-4111-8111-111111111111');
+    prepareProfile(active.id);
+
+    requiresSession(() => request(api.server).get(`/users/${active.id}`));
+
+    it('возвращает 401 с повреждённым токеном', async () => {
+      await request(api.server)
+        .get(`/users/${active.id}`)
+        .auth('invalid', { type: 'bearer' })
+        .expect(401, error(401, 'Invalid token'));
     });
 
-    it('should get user by username', () => {
-      return request(app.getHttpServer())
-        .get(`/users/testuser`)
-        .set('Authorization', `Bearer ${userToken}`)
-        .expect(200)
-        .expect((res) => {
-          expect(res.body.username).toBe('testuser');
-        });
+    it.each(viewers)(
+      'показывает %s собственный профиль с ключом email',
+      async (role) => {
+        const owner = actors[role];
+        const response = await profile(owner.id, owner)
+          .expect('Content-Type', /json/)
+          .expect(200);
+        expect(response.body).toStrictEqual(ownProfile(owner));
+      },
+    );
+
+    it('возвращает владельцу без почты email со значением null', async () => {
+      const response = await profile(noEmail.id, noEmail).expect(200);
+      expect(response.body).toStrictEqual({
+        ...ownProfile(noEmail),
+        email: null,
+      });
     });
 
-    it('should get the same user by username in a different case', () => {
-      return request(app.getHttpServer())
-        .get('/users/TESTUSER')
-        .set('Authorization', `Bearer ${userToken}`)
-        .expect(200)
-        .expect((res) => {
-          expect(res.body.id).toBe(testUser.id);
-          expect(res.body.username).toBe('testuser');
-        });
+    it('показывает почту владельцу личного аккаунта с ролью GUEST', async () => {
+      const response = await profile(personalGuest.id, personalGuest).expect(
+        200,
+      );
+      expect(response.body).toStrictEqual(ownProfile(personalGuest));
     });
 
-    it('should return 401 without authentication', () => {
-      return request(app.getHttpServer())
-        .get(`/users/${testUser.id}`)
-        .expect(401);
+    it('возвращает общий гостевой профиль по логину guest', async () => {
+      const response = await profile('guest', actors.guest).expect(200);
+      expect(response.body).toStrictEqual({
+        id: actors.guest.id,
+        username: 'guest',
+        name: 'Гость',
+        email: null,
+        role: UserRole.GUEST,
+        isActive: true,
+        createdAt: instant,
+        updatedAt: instant,
+      });
     });
 
-    it('should return 404 for non-existent user', () => {
-      return request(app.getHttpServer())
-        .get(`/users/nonexistent`)
-        .set('Authorization', `Bearer ${userToken}`)
-        .expect(404);
+    it('находит пользователя по числовому логину', async () => {
+      await profile('12345').expect(200, numeric);
     });
 
-    it('should get user by numeric username', () => {
-      return request(app.getHttpServer())
-        .get('/users/12345')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(200)
-        .expect((res) => {
-          expect(res.body.id).toBe(numericUsernameUser.id);
-          expect(res.body.username).toBe('12345');
-        });
+    it('выбирает UUID при совпадении с логином другого пользователя', async () => {
+      await profile(active.id.toUpperCase()).expect(200, active);
     });
 
-    it('should prioritize UUID parsing over username for UUID-like identifier', () => {
-      return request(app.getHttpServer())
-        .get(`/users/${uuidLikeUsernameUser.username}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(404);
+    it('не ищет UUID в логинах, если такой записи по ID нет', async () => {
+      await profile(uuidLogin.username).expect(404, notFound);
     });
+
+    it('не принимает адрес почты за идентификатор профиля', async () => {
+      await profile('secret.Mail@private.dev').expect(404, notFound);
+    });
+
+    it('находит по старому логину в формате почты без учёта регистра', async () => {
+      await profile('legacy.login@archive.DEV', actors.user).expect(
+        200,
+        publicProfile(oldLogin),
+      );
+    });
+
+    it.each(identifiers)(
+      'показывает администратору все поля активного профиля по %s',
+      async (by) => {
+        await profile(identify(active, by)).expect(200, active);
+      },
+    );
+
+    it.each(identifiers)(
+      'показывает администратору неактивный профиль по %s',
+      async (by) => {
+        await profile(identify(inactive, by)).expect(200, inactive);
+      },
+    );
+
+    it('показывает администратору null при отсутствии почты', async () => {
+      await profile(otherAdmin.id).expect(200, otherAdmin);
+    });
+
+    for (const role of readers) {
+      it(`показывает ${role} профиль без логина со скрытой почтой`, async () => {
+        await profile(withoutLogin.id, actors[role]).expect(
+          200,
+          publicProfile(withoutLogin),
+        );
+      });
+
+      it.each(identifiers)(
+        `скрывает от ${role} ключ email чужого профиля по %s`,
+        async (by) => {
+          await profile(identify(active, by), actors[role]).expect(
+            200,
+            publicProfile(active),
+          );
+        },
+      );
+
+      it(`скрывает от ${role} ключ email даже при пустой почте`, async () => {
+        await profile(otherAdmin.id, actors[role]).expect(
+          200,
+          publicProfile(otherAdmin),
+        );
+      });
+
+      it.each(identifiers)(
+        `скрывает от ${role} неактивный профиль по %s за 404`,
+        async (by) => {
+          await profile(identify(inactive, by), actors[role]).expect(
+            404,
+            notFound,
+          );
+        },
+      );
+    }
+
+    for (const role of viewers) {
+      it.each(missing)(
+        `возвращает ${role} 404 для отсутствующего профиля %s`,
+        async (id) => {
+          await profile(id, actors[role]).expect(404, notFound);
+        },
+      );
+    }
   });
 
   describe('GET /users', () => {
-    it('should return users for USER role', () => {
-      return request(app.getHttpServer())
-        .get('/users')
-        .set('Authorization', `Bearer ${userToken}`)
+    requiresSession(() => request(api.server).get('/users'));
+
+    it('включает email и даты всех профилей в ответ администратора', async () => {
+      const response = await list(actors.admin)
+        .expect('Content-Type', /json/)
         .expect(200);
+      const users = response.body as Profile[];
+      expect(users).toContainEqual(ownProfile(actors.admin));
+      expect(users).toContainEqual(inactive);
+      expect(users).toContainEqual(ownProfile(actors.guest));
+      for (const user of users) {
+        expect(user).toHaveProperty('email');
+        expect(user.createdAt).toEqual(instant);
+        expect(user.updatedAt).toEqual(instant);
+      }
     });
 
-    it('should return array response for list endpoint', () => {
-      return request(app.getHttpServer())
-        .get('/users')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(200)
-        .expect((res) => {
-          const users = extractUsers(res.body);
-          expect(users.length).toBeGreaterThan(0);
-        });
+    it.each(readers)(
+      'показывает %s только активные профили и только свою почту',
+      async (role) => {
+        const viewer = actors[role];
+        const response = await list(viewer).expect(200);
+        const users = response.body as ListedProfile[];
+        expect(users).toContainEqual(ownProfile(viewer));
+        expect(users).toContainEqual(publicProfile(active));
+        expect(users.filter((user) => 'email' in user)).toStrictEqual([
+          ownProfile(viewer),
+        ]);
+        for (const user of users) {
+          expect(user.isActive).toBe(true);
+          expect(user.updatedAt).toEqual(instant);
+        }
+      },
+    );
+
+    it('показывает почту в собственной строке личного аккаунта с ролью GUEST', async () => {
+      const response = await list(personalGuest, {
+        search: 'privatereader',
+      }).expect(200);
+      expect(response.body).toStrictEqual([ownProfile(personalGuest)]);
     });
 
-    it('should return users for ADMIN role', () => {
-      return request(app.getHttpServer())
-        .get('/users')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(200);
+    it('возвращает администратору результаты от новых профилей к старым', async () => {
+      await list(actors.admin, { search: 'nOrThGaTe' }).expect(200, [
+        otherAdmin,
+        inactive,
+        active,
+      ]);
     });
 
-    it('should filter by role for ADMIN', () => {
-      return request(app.getHttpServer())
-        .get('/users?role=ADMIN')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(200);
+    it.each([
+      { filter: { role: UserRole.ADMIN }, expected: [otherAdmin] },
+      { filter: { role: UserRole.USER }, expected: [inactive, active] },
+      { filter: { isActive: true }, expected: [otherAdmin, active] },
+      { filter: { isActive: false }, expected: [inactive] },
+      { filter: { role: UserRole.USER, isActive: true }, expected: [active] },
+      { filter: { role: UserRole.ADMIN, isActive: false }, expected: [] },
+      { filter: { role: 'UNKNOWN' }, expected: [] },
+    ])(
+      'применяет фильтр $filter администратора вместе с поиском',
+      async ({ filter, expected }) => {
+        await list(actors.admin, { search: 'northgate', ...filter }).expect(
+          200,
+          expected,
+        );
+      },
+    );
+
+    it('находит для администратора по фрагменту почты без учёта регистра', async () => {
+      await list(actors.admin, { search: 'MAIL@PRIV' }).expect(200, [active]);
     });
 
-    it('should return 401 without authentication', () => {
-      return request(app.getHttpServer()).get('/users').expect(401);
-    });
-
-    it('should return only active users for USER role', () => {
-      return request(app.getHttpServer())
-        .get('/users')
-        .set('Authorization', `Bearer ${userToken}`)
-        .expect(200)
-        .expect((res) => {
-          const users = extractUsers(res.body);
-          expect(users.every((u) => u.isActive)).toBe(true);
-          expect(users.some((u) => u.username === 'inactiveuser')).toBe(false);
-        });
-    });
-
-    it('should return only active users for GUEST role', () => {
-      return request(app.getHttpServer())
-        .get('/users')
-        .set('Authorization', `Bearer ${guestToken}`)
-        .expect(200)
-        .expect((res) => {
-          const users = extractUsers(res.body);
-          expect(users.every((u) => u.isActive)).toBe(true);
-          expect(users.some((u) => u.username === 'inactiveuser')).toBe(false);
-        });
-    });
-
-    it('should return inactive users for ADMIN when isActive=false is provided', () => {
-      return request(app.getHttpServer())
-        .get('/users?isActive=false')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(200)
-        .expect((res) => {
-          const users = extractUsers(res.body);
-          expect(users.length).toBeGreaterThan(0);
-          expect(users.every((u) => !u.isActive)).toBe(true);
-          expect(users.some((u) => u.username === inactiveUser.username)).toBe(
-            true,
+    for (const role of readers) {
+      it.each([
+        { isActive: false },
+        { role: UserRole.ADMIN },
+        { isActive: false, role: UserRole.GUEST },
+      ])(
+        `игнорирует фильтр %j от ${role} и возвращает только активных`,
+        async (filter) => {
+          await list(actors[role], { search: 'northgate', ...filter }).expect(
+            200,
+            [publicProfile(otherAdmin), publicProfile(active)],
           );
-        });
+        },
+      );
+
+      it(`скрывает от ${role} совпадения по чужой почте`, async () => {
+        await list(actors[role], { search: 'MAIL@PRIV' }).expect(200, []);
+      });
+    }
+
+    it('не ищет даже по собственной почте пользователя', async () => {
+      await list(actors.user, { search: 'USER@TEST.DEV' }).expect(200, []);
     });
 
-    it('should ignore isActive filter for non-ADMIN users', () => {
-      return request(app.getHttpServer())
-        .get('/users?isActive=false')
-        .set('Authorization', `Bearer ${userToken}`)
-        .expect(200)
-        .expect((res) => {
-          const users = extractUsers(res.body);
-          expect(users.length).toBeGreaterThan(0);
-          expect(users.every((u) => u.isActive)).toBe(true);
-          expect(users.some((u) => u.username === inactiveUser.username)).toBe(
-            false,
-          );
-        });
+    it('не ищет даже по собственной почте аккаунта с ролью GUEST', async () => {
+      await list(personalGuest, { search: 'visitor@private' }).expect(200, []);
     });
 
-    it('should ignore role filter for non-ADMIN users', () => {
-      return request(app.getHttpServer())
-        .get('/users?role=ADMIN')
-        .set('Authorization', `Bearer ${userToken}`)
-        .expect(200)
-        .expect((res) => {
-          const users = extractUsers(res.body);
-          expect(users.every((u) => u.isActive)).toBe(true);
-          expect(users.some((u) => u.role === UserRole.USER)).toBe(true);
-        });
-    });
+    for (const role of viewers) {
+      it.each([
+        { field: 'имени', search: 'GATE mEAD', target: active },
+        { field: 'логина', search: 'irCHla', target: active },
+        {
+          field: 'старого логина с @',
+          search: 'CY.LOGIN@arch',
+          target: oldLogin,
+        },
+      ])(
+        `находит для ${role} по фрагменту $field без учёта регистра`,
+        async ({ search, target }) => {
+          const expected = role === 'admin' ? target : publicProfile(target);
+          await list(actors[role], { search }).expect(200, [expected]);
+        },
+      );
 
-    it('should search by name case-insensitive', () => {
-      return request(app.getHttpServer())
-        .get('/users?search=adminadmin')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(200)
-        .expect((res) => {
-          const users = extractUsers(res.body);
-          expect(users.some((u) => u.id === adminUser.id)).toBe(true);
-        });
-    });
+      it(`возвращает ${role} пустой массив без совпадений`, async () => {
+        await list(actors[role], { search: 'NoSuchNorthgateMember' }).expect(
+          200,
+          [],
+        );
+      });
 
-    it('should search by username case-insensitive', () => {
-      return request(app.getHttpServer())
-        .get('/users?search=GUEST_USER')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(200)
-        .expect((res) => {
-          const users = extractUsers(res.body);
-          expect(users.some((u) => u.id === guestUser.id)).toBe(true);
-        });
-    });
+      it(`возвращает ${role} 422 для неверного isActive`, async () => {
+        await list(actors[role], { isActive: 'not-boolean' }).expect(
+          422,
+          error(422, 'Validation failed (boolean string is expected)'),
+        );
+      });
+    }
 
-    it('should search by email case-insensitive', () => {
-      return request(app.getHttpServer())
-        .get('/users?search=NUMERIC@EXAMPLE.COM')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(200)
-        .expect((res) => {
-          const users = extractUsers(res.body);
-          expect(users.some((u) => u.id === numericUsernameUser.id)).toBe(true);
-        });
-    });
-
-    it('should return empty list when search has no matches', () => {
-      return request(app.getHttpServer())
-        .get('/users?search=definitely-no-match')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(200)
-        .expect((res) => {
-          const users = extractUsers(res.body);
-          expect(users).toHaveLength(0);
-        });
-    });
-
-    it('should return 422 for invalid boolean isActive filter', () => {
-      return request(app.getHttpServer())
-        .get('/users?isActive=not-boolean')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(422);
+    it('проверяет наличие токена до разбора isActive', async () => {
+      await request(api.server).get('/users?isActive=bad').expect(401, noToken);
     });
   });
 
   describe('PATCH /users/:identifier', () => {
-    it('should update user as ADMIN', () => {
-      return request(app.getHttpServer())
-        .patch(`/users/${testUser.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({
-          name: 'Updated Name',
-          email: 'updated@example.com',
-        })
-        .expect(200)
-        .expect((res) => {
-          expect(res.body.name).toBe('Updated Name');
-          expect(res.body.email).toBe('updated@example.com');
-        });
+    const unauthorized = prepareProfile('edit_unauthorized');
+    const invalidStored = prepareProfile('old-username');
+    const recipient = prepareProfile('login_recipient');
+    const loginOnly = prepareProfile('login_only', { email: null });
+    const emailOnly = prepareProfile(null, {
+      name: 'Смена входа',
+      email: 'replace_login@profiles.dev',
+    });
+    const unchanged = prepareProfile('unchanged');
+    const otherGuest = prepareProfile('separate_visitor', {
+      role: UserRole.GUEST,
+    });
+    const withOldEmail = prepareProfile('Self.Login@Legacy.dev', {
+      email: null,
+    });
+    requiresSession(() =>
+      request(api.server)
+        .patch(`/users/${unauthorized.id}`)
+        .send({ name: 'Без входа' }),
+    );
+
+    it('отказывает без сессии до проверки тела и сохраняет профиль', async () => {
+      await request(api.server)
+        .patch(`/users/${unauthorized.id}`)
+        .send({ role: 'OWNER', password: 'bad' })
+        .expect(401, noToken);
+      await profile(unauthorized.id).expect(200, unauthorized);
     });
 
-    it('should reject duplicate username', () => {
-      return request(app.getHttpServer())
-        .patch(`/users/${testUser.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({
-          username: 'admin',
-        })
-        .expect(422);
+    for (const by of identifiers) {
+      for (const role of ['user', 'admin'] as const) {
+        it(`сохраняет новое имя владельца ${role} по ${by} с прежними идентификаторами`, async () => {
+          const self = editors.self[by][role];
+          const before = await read(self.id);
+          const response = await edit(
+            identify(self, by),
+            { name: '  Новое имя  ' },
+            self,
+          );
+          await expectSaved(response, before, { name: 'Новое имя' });
+        });
+      }
+
+      const target = prepareProfile(`edit_active_${by}`);
+      const hidden = prepareProfile(`edit_inactive_${by}`, { isActive: false });
+
+      it(`сохраняет несколько полей активного профиля по ${by} для администратора`, async () => {
+        const changes = {
+          name: 'Новый профиль',
+          email: `patched_${by}@test.dev`,
+        };
+        const response = await edit(identify(target, by), changes);
+        await expectSaved(response, target, changes);
+        expect(
+          Date.parse((response.body as Profile).updatedAt),
+        ).toBeGreaterThan(Date.parse(target.updatedAt));
+      });
+
+      it(`позволяет администратору изменить неактивный профиль по ${by}`, async () => {
+        const changes = { name: 'Изменён без активации' };
+        await expectSaved(
+          await edit(identify(hidden, by), changes),
+          hidden,
+          changes,
+        );
+      });
+
+      it(`запрещает общему гостю менять свой профиль по ${by}`, async () => {
+        const guest = actors.guest;
+        const before = await read(guest.id);
+        await edit(identify(guest, by), { name: 'Чужое имя' }, guest).expect(
+          403,
+          cannotEdit,
+        );
+        await profile(guest.id).expect(200, before);
+      });
+
+      it(`запрещает администратору менять общий гостевой профиль по ${by}`, async () => {
+        const before = await read(actors.guest.id);
+        await edit(identify(actors.guest, by), { name: 'Новое имя' }).expect(
+          409,
+          error(409, 'Cannot edit guest account'),
+        );
+        await profile(actors.guest.id).expect(200, before);
+      });
+
+      for (const role of readers) {
+        it(`запрещает ${role} менять чужой активный профиль по ${by}`, async () => {
+          await edit(
+            identify(active, by),
+            { name: 'Чужое имя' },
+            actors[role],
+          ).expect(403, cannotEdit);
+          await profile(active.id).expect(200, active);
+        });
+
+        it(`возвращает ${role} 404 при изменении неактивного профиля по ${by}`, async () => {
+          await edit(
+            identify(inactive, by),
+            { name: 'Чужое имя' },
+            actors[role],
+          ).expect(404, notFound);
+          await profile(inactive.id).expect(200, inactive);
+        });
+      }
+    }
+
+    it('сохраняет новый регистр логина и почты личного аккаунта с ролью GUEST', async () => {
+      const changes = {
+        username: 'Separate_Visitor',
+        email: 'Separate_Visitor@Profiles.dev',
+      };
+      const response = await edit(otherGuest.id, changes);
+      await expectSaved(response, otherGuest, changes);
+      const byPreviousCase = await profile(otherGuest.username).expect(200);
+      expect(byPreviousCase.body).toStrictEqual(response.body);
     });
 
-    it("should save a new spelling of the user's own username and email", async () => {
-      await request(app.getHttpServer())
-        .patch(`/users/${guestUser.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({
-          username: 'Guest_User',
-          email: 'Guest@Example.com',
-        })
-        .expect(200)
-        .expect((res) => {
-          expect(res.body.username).toBe('Guest_User');
-          expect(res.body.email).toBe('Guest@Example.com');
-        });
+    it('отказывает владельцу личного аккаунта с ролью GUEST', async () => {
+      const before = await read(personalGuest.id);
+      await edit(personalGuest.id, { name: 'Изменение' }, personalGuest).expect(
+        403,
+        cannotEdit,
+      );
+      await profile(personalGuest.id).expect(200, before);
+    });
 
-      await request(app.getHttpServer())
-        .get('/users/guest_user')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(200)
-        .expect((res) => {
-          expect(res.body.id).toBe(guestUser.id);
-          expect(res.body.username).toBe('Guest_User');
-        });
+    it('запрещает пользователю даже пустой PATCH чужого профиля', async () => {
+      await edit(otherAdmin.id, {}, actors.user).expect(403, cannotEdit);
+      await profile(otherAdmin.id).expect(200, otherAdmin);
+    });
 
-      // Restore for other tests
-      await usersRepository.update(guestUser.id, {
-        username: 'guest_user',
-        email: 'guest@example.com',
+    it('запрещает пользователю менять профиль администратора', async () => {
+      await edit(otherAdmin.id, { name: 'Новое имя' }, actors.user).expect(
+        403,
+        cannotEdit,
+      );
+      await profile(otherAdmin.id).expect(200, otherAdmin);
+    });
+
+    for (const role of viewers) {
+      it.each(missing)(
+        `возвращает ${role} 404 при изменении отсутствующего профиля %s`,
+        async (id) => {
+          await edit(id, { name: 'Имя' }, actors[role]).expect(404, notFound);
+        },
+      );
+
+      it.each([UserRole.USER, UserRole.ADMIN, null, 'OWNER'])(
+        `отклоняет поле role со значением %p от ${role} до проверки профиля и прав`,
+        async (value) => {
+          const editor = actors[role];
+          const before = await read(editor.id);
+          for (const id of [editor.id, active.id, inactive.id, MISSING_ID]) {
+            await edit(id, { role: value }, editor).expect(
+              422,
+              unexpectedField('role'),
+            );
+          }
+          await profile(editor.id).expect(200, before);
+          await profile(active.id).expect(200, active);
+          await profile(inactive.id).expect(200, inactive);
+        },
+      );
+    }
+
+    it.each([
+      ['password', 'new-password'],
+      ['passwordHash', 'value'],
+      ['isActive', false],
+      ['id', MISSING_ID],
+      ['createdAt', '2000-01-01'],
+      ['unknown', true],
+    ] as const)(
+      'отклоняет поле %s владельца без частичного изменения имени',
+      async (field, value) => {
+        const { owner } = editors;
+        const before = await read(owner.id);
+        await edit(
+          owner.id,
+          { name: 'Не сохранить', [field]: value },
+          owner,
+        ).expect(422, unexpectedField(field));
+        await profile(owner.id).expect(200, before);
+      },
+    );
+
+    it('отклоняет попытку администратора сменить активность через профиль', async () => {
+      await edit(active.id, { isActive: false }).expect(
+        422,
+        unexpectedField('isActive'),
+      );
+      await profile(active.id).expect(200, active);
+    });
+
+    it.each([
+      { field: 'name', value: null },
+      { field: 'name', value: 42 },
+      { field: 'username', value: 42 },
+      { field: 'username', value: [] },
+      { field: 'email', value: 42 },
+      { field: 'email', value: true },
+    ])(
+      'требует строку для $field при значении $value',
+      async ({ field, value }) => {
+        await edit(active.id, { [field]: value }).expect(
+          422,
+          invalid({ [field]: `${field} must be a string` }),
+        );
+        await profile(active.id).expect(200, active);
+      },
+    );
+
+    const longName = '🌱'.repeat(255);
+    const longUsername = `Patch_${'y'.repeat(43)}8`;
+
+    it.each([
+      {
+        target: prepareProfile('short_name'),
+        field: 'name',
+        value: 'Я',
+        length: 1,
+      },
+      {
+        target: prepareProfile('long_name'),
+        field: 'name',
+        value: longName,
+        length: 255,
+      },
+      {
+        target: prepareProfile('short_login'),
+        field: 'username',
+        value: 'z',
+        length: 1,
+      },
+      {
+        target: prepareProfile('long_login'),
+        field: 'username',
+        value: longUsername,
+        length: 50,
+      },
+    ])(
+      'принимает $field длиной $length после удаления пробелов',
+      async ({ target, field, value }) => {
+        const response = await edit(target.id, { [field]: `  ${value}  ` });
+        await expectSaved(response, target, { [field]: value });
+      },
+    );
+
+    it.each([
+      ['пустое', '', 'Name is required'],
+      ['из пробелов', '   ', 'Name is required'],
+      ['длиной 256', 'n'.repeat(256), 'Name must be at most 255 characters'],
+    ])('отклоняет имя %s', async (_title, name, message) => {
+      await edit(active.id, { name }).expect(422, invalid({ name: message }));
+      await profile(active.id).expect(200, active);
+    });
+
+    it.each([
+      'p'.repeat(51),
+      'with-hyphen',
+      'with space',
+      'dot.name',
+      'кириллица',
+      'at@sign.dev',
+      'invalid-user!',
+    ])(
+      'не сохраняет новое имя при недопустимом логине %s',
+      async (username) => {
+        await edit(active.id, { name: 'Частичное изменение', username }).expect(
+          422,
+          invalid({ username: usernameFormat }),
+        );
+        await profile(active.id).expect(200, active);
+      },
+    );
+
+    it.each([
+      'not-an-email',
+      'missing@tld',
+      'two@@test.dev',
+      'inner space@test.dev',
+    ])('отклоняет неверный адрес %s', async (email) => {
+      await edit(active.id, { email }).expect(
+        422,
+        invalid({ email: emailFormat }),
+      );
+      await profile(active.id).expect(200, active);
+    });
+
+    it('возвращает все нарушения итогового профиля с первым сообщением', async () => {
+      await edit(active.id, {
+        email: 'bad',
+        username: 'bad-name',
+        name: ' ',
+      }).expect(
+        422,
+        invalid({
+          name: 'Name is required',
+          username: usernameFormat,
+          email: emailFormat,
+        }),
+      );
+      await profile(active.id).expect(200, active);
+    });
+
+    it('обрезает пробелы в почте владельца до проверки адреса', async () => {
+      const { emailOwner } = editors;
+      const before = await read(emailOwner.id);
+      const response = await edit(
+        emailOwner.id,
+        { email: '  Patched.Email@Test.dev  ' },
+        emailOwner,
+      );
+      await expectSaved(response, before, { email: 'Patched.Email@Test.dev' });
+    });
+
+    it('очищает почту владельца при передаче пробелов', async () => {
+      const { blankEmailOwner } = editors;
+      const before = await read(blankEmailOwner.id);
+      const response = await edit(
+        blankEmailOwner.id,
+        { email: '   ' },
+        blankEmailOwner,
+      );
+      await expectSaved(response, before, { email: null });
+    });
+
+    it.each([
+      { target: prepareProfile('clear_login'), field: 'username', value: null },
+      {
+        target: prepareProfile('clear_blank_login'),
+        field: 'username',
+        value: '  ',
+      },
+      { target: prepareProfile('clear_mail'), field: 'email', value: null },
+      { target: prepareProfile('clear_blank_mail'), field: 'email', value: '' },
+    ])(
+      'очищает только $field при значении $value',
+      async ({ target, field, value }) => {
+        await expectSaved(await edit(target.id, { [field]: value }), target, {
+          [field]: null,
+        });
+      },
+    );
+
+    it.each([
+      {
+        target: loginOnly,
+        changes: { username: null, email: 'new_login@profiles.dev' },
+        field: 'email',
+      },
+      {
+        target: emailOnly,
+        changes: { username: 'replacement_login', email: null },
+        field: 'username',
+      },
+    ])(
+      'позволяет заменить единственный способ входа на $field за один запрос',
+      async ({ target, changes }) => {
+        await expectSaved(await edit(target.id, changes), target, changes);
+      },
+    );
+
+    it('не удаляет последнюю почту при отсутствии логина', async () => {
+      await edit(withoutLogin.id, { email: null }).expect(422, noIdentifier);
+      await profile(withoutLogin.id).expect(200, withoutLogin);
+    });
+
+    it('не удаляет последний логин владельца без почты', async () => {
+      const before = await read(noEmail.id);
+      await edit(noEmail.id, { username: '' }, noEmail).expect(
+        422,
+        noIdentifier,
+      );
+      await profile(noEmail.id).expect(200, before);
+    });
+
+    for (const editor of ['владелец', 'администратор']) {
+      const byOwner = editor === 'владелец';
+
+      it.each([
+        { username: null, email: null },
+        { username: null, email: '  ' },
+        { username: ' ', email: '' },
+      ])(
+        `сохраняет оба идентификатора, если ${editor} очищает их через %j`,
+        async (body) => {
+          const { owner } = editors;
+          const before = await read(owner.id);
+          await edit(owner.id, body, byOwner ? owner : actors.admin).expect(
+            422,
+            noIdentifier,
+          );
+          await profile(owner.id).expect(200, before);
+        },
+      );
+
+      it.each([
+        { field: 'username', value: 'BirchLake', message: usernameTaken },
+        { field: 'username', value: '  BIRCHLAKE  ', message: usernameTaken },
+        {
+          field: 'email',
+          value: 'Secret.Mail@PRIVATE.dev',
+          message: emailTaken,
+        },
+        {
+          field: 'email',
+          value: 'legacy.login@archive.DEV',
+          message: emailTaken,
+        },
+        { field: 'username', value: 'dormant', message: usernameTaken },
+      ])(
+        `возвращает 422 без изменения имени, если ${editor} занимает чужой $field ($value)`,
+        async ({ field, value, message }) => {
+          const { owner } = editors;
+          const before = await read(owner.id);
+          await edit(
+            owner.id,
+            { name: 'Занято', [field]: value },
+            byOwner ? owner : actors.admin,
+          ).expect(422, invalid({ [field]: message }));
+          await profile(owner.id).expect(200, before);
+        },
+      );
+
+      it.each([{}, { name: 'Только имя' }])(
+        `проверяет прежний неверный логин, когда ${editor} отправляет %j`,
+        async (body) => {
+          const { legacyOwner } = editors;
+          const target = byOwner ? legacyOwner : invalidStored;
+          const before = await read(target.id);
+          await edit(
+            target.id,
+            body,
+            byOwner ? legacyOwner : actors.admin,
+          ).expect(422, invalid({ username: usernameFormat }));
+          await profile(target.id).expect(200, before);
+        },
+      );
+
+      it.each(['пустой', 'с прежними значениями после обрезки пробелов'])(
+        `сохраняет updatedAt, когда ${editor} отправляет PATCH %s`,
+        async (kind) => {
+          const { owner } = editors;
+          const target = byOwner ? owner : unchanged;
+          const before = await read(target.id);
+          const body =
+            kind === 'пустой'
+              ? {}
+              : {
+                  name: ` ${target.name} `,
+                  username: ` ${target.username} `,
+                  email: ` ${target.email} `,
+                };
+          await edit(target.id, body, byOwner ? owner : actors.admin).expect(
+            200,
+            before,
+          );
+          await profile(target.id).expect(200, before);
+        },
+      );
+    }
+
+    it('сообщает об обоих занятых идентификаторах без частичного изменения', async () => {
+      await edit(unchanged.id, {
+        username: 'BIRCHLAKE',
+        email: 'DORMANT@PROFILES.DEV',
+        name: 'Не сохранить',
+      }).expect(422, invalid({ username: usernameTaken, email: emailTaken }));
+      await profile(unchanged.id).expect(200, unchanged);
+    });
+
+    it('сохраняет изменение только регистра собственного логина', async () => {
+      const { caseOwner } = editors;
+      const before = await read(caseOwner.id);
+      const response = await edit(
+        caseOwner.id,
+        { username: 'Case_Owner' },
+        caseOwner,
+      );
+      await expectSaved(response, before, { username: 'Case_Owner' });
+    });
+
+    it.each([
+      { target: prepareProfile('legacy-fixed'), username: 'legacy_fixed' },
+      { target: prepareProfile('legacy-cleared'), username: null },
+    ])(
+      'позволяет исправить прежний логин на $username вместе с именем',
+      async ({ target, username }) => {
+        const changes = { name: 'Исправлено', username };
+        await expectSaved(await edit(target.id, changes), target, changes);
+      },
+    );
+
+    it('позволяет перенести собственный старый логин в поле email', async () => {
+      const changes = {
+        username: 'self_login',
+        email: 'self.login@legacy.dev',
+      };
+      await expectSaved(
+        await edit(withOldEmail.id, changes),
+        withOldEmail,
+        changes,
+      );
+    });
+
+    it('сохраняет привязку старого токена к владельцу при передаче логина другому аккаунту', async () => {
+      const { renamed } = editors;
+      await edit('former_login', { username: 'new_login' }, renamed).expect(
+        200,
+      );
+      const transfer = await edit(recipient.id, {
+        username: 'former_login',
+      }).expect(200);
+
+      await edit('former_login', { name: 'Другой владелец' }, renamed).expect(
+        403,
+        cannotEdit,
+      );
+      const response = await profile('new_login', renamed).expect(200);
+      expect(response.body).toStrictEqual({
+        ...ownProfile(renamed),
+        username: 'new_login',
+      });
+      expect(transfer.body).toStrictEqual({
+        ...recipient,
+        username: 'former_login',
+        updatedAt: instant,
+      });
+      const current = await profile('former_login').expect(200);
+      expect(current.body).toStrictEqual(transfer.body);
+    });
+
+    it('запрещает редактирование со старым токеном после понижения владельца до GUEST', async () => {
+      const { demoted } = editors;
+      await edit(demoted.id, { name: 'До понижения' }, demoted).expect(200);
+      await changeRole(demoted.id, UserRole.GUEST).expect(200);
+      await edit(demoted.id, { name: 'После понижения' }, demoted).expect(
+        403,
+        cannotEdit,
+      );
+      expect(await read(demoted.id)).toStrictEqual({
+        ...ownProfile(demoted),
+        name: 'До понижения',
+        role: UserRole.GUEST,
       });
     });
 
-    it("should reject another user's username in a different case", () => {
-      return request(app.getHttpServer())
-        .patch(`/users/${testUser.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({
-          username: 'ADMIN',
-        })
-        .expect(422)
-        .expect((res) => {
-          expect(res.body).toEqual({
-            status: 422,
-            message: 'Username already exists',
-            violations: { username: 'Username already exists' },
-          });
-        });
+    it('возвращает 401 владельцу со старым токеном после деактивации и сохраняет имя', async () => {
+      const { disabled } = editors;
+      await edit(disabled.id, { name: 'До отключения' }, disabled).expect(200);
+      await deactivate(disabled.id).expect(200);
+      await edit(disabled.id, { name: 'После отключения' }, disabled).expect(
+        401,
+        inactiveToken,
+      );
+      expect(await read(disabled.id)).toStrictEqual({
+        ...ownProfile(disabled),
+        name: 'До отключения',
+        isActive: false,
+      });
     });
 
-    it("should reject another user's email in a different case", () => {
-      return request(app.getHttpServer())
-        .patch(`/users/${testUser.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({
-          email: 'Admin@Example.com',
-        })
-        .expect(422)
-        .expect((res) => {
-          expect(res.body).toEqual({
-            status: 422,
-            message: 'Email already exists',
-            violations: { email: 'Email already exists' },
-          });
-        });
+    const parallelFields = prepareProfile('parallel_fields');
+    const parallelIdentifiers = prepareProfile('parallel_identifiers');
+    const parallelRole = prepareProfile('parallel_role');
+    const parallelActivity = prepareProfile('parallel_activity');
+
+    async function expectBothChanges(
+      target: Profile,
+      first: { send: request.Test; changes: Changes },
+      second: { send: request.Test; changes: Changes },
+    ) {
+      const [a, b] = await Promise.all([first.send, second.send]);
+      expect([a.status, b.status]).toStrictEqual([200, 200]);
+      const saved = await read(target.id);
+      const base = { ...target, updatedAt: instant };
+      expect(saved).toStrictEqual({
+        ...base,
+        ...first.changes,
+        ...second.changes,
+      });
+      expect([
+        [{ ...base, ...first.changes }, saved],
+        [saved, { ...base, ...second.changes }],
+      ]).toContainEqual([a.body, b.body]);
+    }
+
+    it('сохраняет и имя, и почту при одновременных запросах', async () => {
+      const name = { name: 'Параллельное изменение' };
+      const email = { email: 'parallel@test.dev' };
+      await expectBothChanges(
+        parallelFields,
+        { send: edit(parallelFields.id, name), changes: name },
+        { send: edit(parallelFields.id, email), changes: email },
+      );
     });
 
-    it('should map a 23505 on the username index during update to 422 for username', async () => {
-      const updateSpy = jest
-        .spyOn(EntityManager.prototype, 'update')
-        .mockRejectedValueOnce(
-          new QueryFailedError(
-            'UPDATE "user"',
-            [],
-            Object.assign(
-              new Error(
-                'duplicate key value violates unique constraint "user_username_lower_uq"',
-              ),
-              { code: '23505', constraint: 'user_username_lower_uq' },
-            ),
-          ),
+    it('сохраняет и имя, и роль при одновременных запросах', async () => {
+      const name = { name: 'Новая роль' };
+      await expectBothChanges(
+        parallelRole,
+        { send: edit(parallelRole.id, name), changes: name },
+        {
+          send: changeRole(parallelRole.id, UserRole.GUEST),
+          changes: { role: UserRole.GUEST },
+        },
+      );
+    });
+
+    it('сохраняет и имя, и деактивацию при одновременных запросах', async () => {
+      const name = { name: 'Отключённый' };
+      await expectBothChanges(
+        parallelActivity,
+        { send: edit(parallelActivity.id, name), changes: name },
+        { send: deactivate(parallelActivity.id), changes: { isActive: false } },
+      );
+    });
+
+    it('сохраняет один идентификатор при одновременной очистке логина и почты', async () => {
+      const target = parallelIdentifiers;
+      const [username, email] = await Promise.all([
+        edit(target.id, { username: null }),
+        edit(target.id, { email: null }),
+      ]);
+      const [saved, rejected] = [
+        { response: username, changes: { username: null } },
+        { response: email, changes: { email: null } },
+      ].sort((a, b) => a.response.status - b.response.status);
+
+      expect(rejected.response.status).toBe(422);
+      expect(rejected.response.body).toStrictEqual(noIdentifier);
+      await expectSaved(saved.response, target, saved.changes);
+    });
+
+    for (const { field, value, message } of [
+      { field: 'username', value: 'Shared_Login', message: usernameTaken },
+      { field: 'email', value: 'Shared.Mail@Test.dev', message: emailTaken },
+    ] as const) {
+      const other = prepareProfile(`claim_other_${field}`);
+
+      it(`позволяет занять ${field} только одному из двух пользователей без учёта регистра`, async () => {
+        const claimant = editors.claimants[field];
+        const ownerBefore = await read(claimant.id);
+        const ownerChange = { name: 'Изменено владельцем', [field]: value };
+        const adminChange = {
+          name: 'Изменено администратором',
+          [field]: value.toLowerCase(),
+        };
+        const [own, admin] = await Promise.all([
+          edit(claimant.id, ownerChange, claimant),
+          edit(other.id, adminChange),
+        ]);
+        const [saved, rejected] = [
+          { response: own, before: ownerBefore, changes: ownerChange },
+          { response: admin, before: other, changes: adminChange },
+        ].sort((a, b) => a.response.status - b.response.status);
+
+        expect(rejected.response.status).toBe(422);
+        expect(rejected.response.body).toStrictEqual(
+          invalid({ [field]: message }),
         );
+        await profile(rejected.before.id).expect(200, rejected.before);
+        await expectSaved(saved.response, saved.before, saved.changes);
+      });
+    }
 
-      try {
-        await request(app.getHttpServer())
-          .patch(`/users/${testUser.id}`)
-          .set('Authorization', `Bearer ${adminToken}`)
-          .send({
-            username: 'raced_username',
-          })
-          .expect(422)
-          .expect((res) => {
-            expect(res.body).toEqual({
-              status: 422,
-              message: 'Username already exists',
-              violations: { username: 'Username already exists' },
-            });
-          });
-      } finally {
-        updateSpy.mockRestore();
+    for (const editor of ['owner', 'admin'] as const) {
+      const author = editor === 'owner' ? 'владельца' : 'администратора';
+      it(`согласует правку имени от ${author} с одновременной сменой логина`, async () => {
+        const target = editors.renaming[editor];
+        const oldUsername = identify(target, 'username');
+        const before = await read(target.id);
+        const username = `${oldUsername}_new`;
+        const name = 'Изменено по логину';
+        const [edited, renamed] = await Promise.all([
+          edit(
+            oldUsername,
+            { name },
+            editor === 'owner' ? target : actors.admin,
+          ),
+          edit(target.id, { username }),
+        ]);
+        expect(renamed.status).toBe(200);
+        const saved = await read(target.id);
+        const changedLogin = { ...before, username, updatedAt: instant };
+        const changedName = { ...before, name, updatedAt: instant };
+        const both = { ...changedName, username };
+
+        // Если сервер уже нашёл ID по прежнему логину, он может записать имя и после смены логина.
+        expect([
+          { status: 200, edit: changedName, rename: both, saved: both },
+          { status: 200, edit: both, rename: changedLogin, saved: both },
+          {
+            status: 404,
+            edit: notFound,
+            rename: changedLogin,
+            saved: changedLogin,
+          },
+        ]).toContainEqual({
+          status: edited.status,
+          edit: edited.body as Profile | typeof notFound,
+          rename: renamed.body as Profile,
+          saved,
+        });
+        await profile(oldUsername).expect(404, notFound);
+        await profile(username).expect(200, saved);
+      });
+    }
+  });
+
+  function requiresAdmin(
+    target: Profile,
+    send: (identifier: string) => request.Test,
+  ) {
+    requiresSession(() => send(target.id));
+
+    it.each(readers)(
+      'возвращает 403 для %s и сохраняет чужой профиль',
+      async (role) => {
+        await send(target.id)
+          .auth(actors[role].token, { type: 'bearer' })
+          .expect(403, adminRequired);
+        await profile(target.id).expect(200, target);
+      },
+    );
+
+    it.each(readers)(
+      'возвращает 403 для %s при обращении к своему аккаунту',
+      async (role) => {
+        const actor = actors[role];
+        const before = await read(actor.id);
+        await send(actor.id)
+          .auth(actor.token, { type: 'bearer' })
+          .expect(403, adminRequired);
+        await profile(actor.id).expect(200, before);
+      },
+    );
+
+    it.each(readers)(
+      'возвращает 403 для %s до поиска отсутствующего аккаунта',
+      async (role) => {
+        await send(MISSING_ID)
+          .auth(actors[role].token, { type: 'bearer' })
+          .expect(403, adminRequired);
+      },
+    );
+
+    it.each(missing)(
+      'возвращает администратору 404 для отсутствующего профиля %s',
+      async (identifier) => {
+        await send(identifier)
+          .auth(actors.admin.token, { type: 'bearer' })
+          .expect(404, notFound);
+      },
+    );
+  }
+
+  describe('PATCH /users/:identifier/role', () => {
+    const roleTarget = prepareProfile('role_target');
+    const invalidRole = invalid({
+      role: 'role must be one of the following values: ADMIN, USER, GUEST',
+    });
+    const invalidStored = prepareProfile('old-role-target');
+    const fixed = prepareProfile('fix-role-target');
+    const promotedEdit = prepareProfile('promoted_edit');
+    requiresAdmin(roleTarget, (id) =>
+      request(api.server)
+        .patch(`/users/${id}/role`)
+        .send({ role: UserRole.ADMIN }),
+    );
+
+    it.each([
+      {
+        target: prepareProfile('role_by_uuid'),
+        by: 'UUID',
+        role: UserRole.ADMIN,
+      },
+      {
+        target: prepareProfile('role_by_login', { role: UserRole.ADMIN }),
+        by: 'username',
+        role: UserRole.GUEST,
+      },
+      {
+        target: prepareProfile('role_visitor', { role: UserRole.GUEST }),
+        by: 'UUID',
+        role: UserRole.USER,
+      },
+      {
+        target: prepareProfile('role_inactive', { isActive: false }),
+        by: 'username',
+        role: UserRole.ADMIN,
+      },
+    ] as const)(
+      'меняет роль $target.username на $role по $by без изменения активности',
+      async ({ target, by, role }) => {
+        await expectSaved(
+          await changeRole(identify(target, by), role),
+          target,
+          { role },
+        );
+      },
+    );
+
+    it('сохраняет updatedAt при повторной установке той же роли', async () => {
+      await changeRole(roleTarget.id, roleTarget.role).expect(200, roleTarget);
+      await profile(roleTarget.id).expect(200, roleTarget);
+    });
+
+    it.each(identifiers)(
+      'запрещает администратору сменить роль общего гостя по %s',
+      async (by) => {
+        const before = await read(actors.guest.id);
+        await changeRole(identify(actors.guest, by), UserRole.USER).expect(
+          409,
+          error(409, 'Cannot change guest account role'),
+        );
+        await profile(actors.guest.id).expect(200, before);
+      },
+    );
+
+    it.each([
+      {},
+      { role: null },
+      { role: 'INVALID' },
+      { role: 'admin' },
+      { role: [] },
+    ])('отклоняет запрос с неверной ролью %j', async (body) => {
+      await request(api.server)
+        .patch(`/users/${roleTarget.id}/role`)
+        .auth(actors.admin.token, { type: 'bearer' })
+        .send(body)
+        .expect(422, invalidRole);
+      await profile(roleTarget.id).expect(200, roleTarget);
+    });
+
+    it('отклоняет постороннее поле без смены роли', async () => {
+      await request(api.server)
+        .patch(`/users/${roleTarget.id}/role`)
+        .auth(actors.admin.token, { type: 'bearer' })
+        .send({ role: UserRole.ADMIN, isActive: false })
+        .expect(422, unexpectedField('isActive'));
+      await profile(roleTarget.id).expect(200, roleTarget);
+    });
+
+    it('проверяет тело запроса авторизованного пользователя до его прав на смену роли', async () => {
+      await request(api.server)
+        .patch(`/users/${roleTarget.id}/role`)
+        .auth(actors.user.token, { type: 'bearer' })
+        .send({ role: 'UNKNOWN' })
+        .expect(422, invalidRole);
+      await profile(roleTarget.id).expect(200, roleTarget);
+    });
+
+    it('сохраняет прежнюю роль при некорректном логине', async () => {
+      await changeRole(invalidStored.id, UserRole.GUEST).expect(
+        422,
+        invalid({ username: usernameFormat }),
+      );
+      await profile(invalidStored.id).expect(200, invalidStored);
+    });
+
+    it('разрешает сменить роль после исправления прежнего логина', async () => {
+      await edit(fixed.id, { username: 'fixed_role' }).expect(200);
+      const before = await read(fixed.id);
+      await expectSaved(
+        await changeRole('fixed_role', UserRole.GUEST),
+        before,
+        { role: UserRole.GUEST },
+      );
+    });
+
+    it('применяет повышение и понижение к редактированию чужого профиля с тем же токеном', async () => {
+      const { changing } = roleActors;
+      await edit(promotedEdit.id, { name: 'До повышения' }, changing).expect(
+        403,
+        cannotEdit,
+      );
+      await changeRole(changing.id, UserRole.ADMIN).expect(200);
+      const changes = { name: 'После повышения' };
+      await expectSaved(
+        await edit(promotedEdit.id, changes, changing),
+        promotedEdit,
+        changes,
+      );
+      await changeRole(changing.id, UserRole.USER).expect(200);
+      await edit(promotedEdit.id, { name: 'После понижения' }, changing).expect(
+        403,
+        cannotEdit,
+      );
+      expect(await read(promotedEdit.id)).toStrictEqual({
+        ...promotedEdit,
+        ...changes,
+        updatedAt: instant,
+      });
+    });
+
+    it('скрывает чужую почту сразу после понижения администратора со старым токеном', async () => {
+      const { demoted } = roleActors;
+      await profile(active.id, demoted).expect(200, active);
+      await changeRole(demoted.id, UserRole.USER).expect(200);
+      await profile(active.id, demoted).expect(200, publicProfile(active));
+      await list(demoted, { search: 'mail@priv' }).expect(200, []);
+      await list(demoted, { search: 'BirchLake' }).expect(200, [
+        publicProfile(active),
+      ]);
+    });
+
+    it('скрывает неактивный профиль сразу после понижения администратора со старым токеном', async () => {
+      const { formerAdmin } = roleActors;
+      await profile(inactive.id, formerAdmin).expect(200, inactive);
+      await changeRole(formerAdmin.id, UserRole.USER).expect(200);
+      for (const by of identifiers) {
+        await profile(identify(inactive, by), formerAdmin).expect(
+          404,
+          notFound,
+        );
       }
+      await list(formerAdmin, {
+        search: 'Northgate Hidden',
+        isActive: false,
+      }).expect(200, []);
     });
 
-    it('should reject invalid email', () => {
-      return request(app.getHttpServer())
-        .patch(`/users/${testUser.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({
-          email: 'invalid-email',
-        })
-        .expect(422);
-    });
-
-    it('should return 403 for non-ADMIN user', () => {
-      return request(app.getHttpServer())
-        .patch(`/users/${adminUser.id}`)
-        .set('Authorization', `Bearer ${userToken}`)
-        .send({
-          name: 'New Name',
-        })
-        .expect(403);
-    });
-
-    it('should return 401 without authentication', () => {
-      return request(app.getHttpServer())
-        .patch(`/users/${testUser.id}`)
-        .send({
-          name: 'New Name',
-        })
-        .expect(401);
+    it('разрешает администратору понизить себя и сразу отказывает в обратном повышении', async () => {
+      const { self } = roleActors;
+      const before = await read(self.id);
+      await expectSaved(
+        await changeRole(self.id, UserRole.USER, self),
+        before,
+        { role: UserRole.USER },
+      );
+      await changeRole(self.id, UserRole.ADMIN, self).expect(
+        403,
+        adminRequired,
+      );
+      expect(await read(self.id)).toStrictEqual({
+        ...before,
+        role: UserRole.USER,
+        updatedAt: instant,
+      });
     });
   });
 
   describe('PATCH /users/:identifier/deactivate', () => {
-    it('should return 401 without token', () => {
-      return request(app.getHttpServer())
-        .patch(`/users/${testUser.id}/deactivate`)
-        .expect(401);
+    const target = prepareProfile('deactivation');
+    const invalidStored = prepareProfile('legacy-inactive');
+    const fixed = prepareProfile('fix-deactivation');
+    const alreadyDisabled = prepareProfile('already_disabled', {
+      isActive: false,
     });
+    requiresAdmin(target, (id) =>
+      request(api.server).patch(`/users/${id}/deactivate`),
+    );
 
-    it('should return 403 for USER role', () => {
-      return request(app.getHttpServer())
-        .patch(`/users/${testUser.id}/deactivate`)
-        .set('Authorization', `Bearer ${userToken}`)
-        .expect(403);
-    });
-
-    it('should return 403 for GUEST role', () => {
-      return request(app.getHttpServer())
-        .patch(`/users/${guestUser.id}/deactivate`)
-        .set('Authorization', `Bearer ${guestToken}`)
-        .expect(403);
-    });
-
-    it('should return 409 when admin tries to deactivate self', () => {
-      return request(app.getHttpServer())
-        .patch(`/users/${adminUser.id}/deactivate`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(409);
-    });
-
-    it('should deactivate user as ADMIN', async () => {
-      // Ensure user is active first
-      await usersRepository.update(numericUsernameUser.id, { isActive: true });
-
-      await request(app.getHttpServer())
-        .patch(`/users/${numericUsernameUser.id}/deactivate`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(200)
-        .expect((res) => {
-          expect(res.body.isActive).toBe(false);
-          expect(res.body.id).toBe(numericUsernameUser.id);
+    it.each([
+      { user: prepareProfile('disable_id'), by: 'UUID' },
+      { user: prepareProfile('disable_name'), by: 'username' },
+    ] as const)(
+      'деактивирует аккаунт по $by с сохранением остальных полей',
+      async ({ user, by }) => {
+        await expectSaved(await deactivate(identify(user, by)), user, {
+          isActive: false,
         });
+      },
+    );
 
-      // Verify in DB
-      const dbUser = await usersRepository.findOne({
-        where: { id: numericUsernameUser.id },
+    it('повторно деактивирует неактивный профиль без изменения updatedAt', async () => {
+      await deactivate(alreadyDisabled.id).expect(200, alreadyDisabled);
+      await profile(alreadyDisabled.id).expect(200, alreadyDisabled);
+    });
+
+    it.each(identifiers)(
+      'запрещает администратору деактивировать себя по %s',
+      async (by) => {
+        const before = await read(actors.admin.id);
+        await deactivate(identify(actors.admin, by)).expect(
+          409,
+          error(409, 'Cannot deactivate self'),
+        );
+        await profile(actors.admin.id).expect(200, before);
+      },
+    );
+
+    it('сохраняет активность при неверном старом логине', async () => {
+      await deactivate(invalidStored.id).expect(
+        422,
+        invalid({ username: usernameFormat }),
+      );
+      await profile(invalidStored.id).expect(200, invalidStored);
+    });
+
+    it('разрешает деактивацию после исправления прежнего логина', async () => {
+      await edit(fixed.id, { username: 'fixed_deactivation' }).expect(200);
+      const before = await read(fixed.id);
+      await expectSaved(await deactivate(fixed.id), before, {
+        isActive: false,
       });
-      expect(dbUser!.isActive).toBe(false);
-
-      // Restore for other tests
-      await usersRepository.update(numericUsernameUser.id, { isActive: true });
     });
 
-    it('should return 404 for non-existent user', () => {
-      return request(app.getHttpServer())
-        .patch('/users/00000000-0000-4000-8000-000000000099/deactivate')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(404);
+    it('отказывает деактивированному администратору со старым токеном', async () => {
+      const { disabled } = activityActors;
+      await summary(target.id, disabled).expect(200, emptySummary);
+      await deactivate(disabled.id).expect(200);
+      await summary(target.id, disabled).expect(401, inactiveToken);
+      await list(disabled).expect(401, inactiveToken);
+      await deactivate(target.id, disabled).expect(401, inactiveToken);
+      await changeRole(target.id, UserRole.ADMIN, disabled).expect(
+        401,
+        inactiveToken,
+      );
+      await remove(target.id, disabled).expect(401, inactiveToken);
+      await profile(target.id).expect(200, target);
     });
+
+    it('прекращает доступ владельца по старому токену на время деактивации', async () => {
+      const { restored } = activityActors;
+      const before = await read(restored.id);
+      try {
+        await deactivate(restored.id).expect(200);
+        for (const by of identifiers) {
+          await profile(identify(restored, by), restored).expect(
+            401,
+            inactiveToken,
+          );
+        }
+      } finally {
+        await api.db.getRepository(User).update(restored.id, {
+          isActive: true,
+          updatedAt: new Date(before.updatedAt),
+        });
+      }
+      await profile(restored.id, restored).expect(200, before);
+    });
+
+    it('блокирует старый токен и повторный вход общего гостя после деактивации', async () => {
+      const guest = actors.guest;
+      const before = await read(guest.id);
+      try {
+        await expectSaved(await deactivate('guest'), before, {
+          isActive: false,
+        });
+        await list(guest).expect(401, inactiveToken);
+        await profile('guest', guest).expect(401, inactiveToken);
+        await request(api.server)
+          .post('/auth/guest')
+          .expect(401, error(401, 'User is inactive'));
+      } finally {
+        await api.db.getRepository(User).update(guest.id, {
+          isActive: true,
+          updatedAt: new Date(before.updatedAt),
+        });
+      }
+      await profile(guest.id, guest).expect(200, before);
+    });
+  });
+
+  describe('GET /users/:identifier/deletion-summary', () => {
+    const empty = prepareProfile('summary_empty');
+
+    requiresAdmin(populated, (id) =>
+      request(api.server).get(`/users/${id}/deletion-summary`),
+    );
+
+    it.each(identifiers)(
+      'возвращает точные счётчики всех четырёх списков по %s',
+      async (by) => {
+        await summary(identify(populated, by))
+          .expect('Content-Type', /json/)
+          .expect(200, fullSummary);
+      },
+    );
+
+    it('считает только собственные записи неактивного владельца', async () => {
+      await summary(partial.id).expect(200, {
+        books: 1,
+        movies: 0,
+        series: 0,
+        games: 0,
+      });
+    });
+
+    it('возвращает нулевые счётчики для пустых списков', async () => {
+      await summary(empty.id).expect(200, emptySummary);
+    });
+
+    it('возвращает сводку личного аккаунта с ролью GUEST', async () => {
+      await summary(summaryVisitor.id).expect(200, {
+        ...emptySummary,
+        games: 2,
+      });
+    });
+
+    it.each(identifiers)(
+      'отказывает администратору в собственной сводке по %s',
+      async (by) => {
+        await summary(identify(actors.admin, by)).expect(409, cannotDeleteSelf);
+      },
+    );
+
+    it.each(identifiers)(
+      'отказывает в сводке общего гостевого аккаунта по %s',
+      async (by) => {
+        await summary(identify(actors.guest, by)).expect(
+          409,
+          cannotDeleteGuest,
+        );
+      },
+    );
   });
 
   describe('DELETE /users/:identifier', () => {
-    it('should return 401 without authentication', () => {
-      return request(app.getHttpServer())
-        .delete(`/users/${testUser.id}`)
-        .expect(401);
+    const visitor = prepareProfile('delete_visitor', { role: UserRole.GUEST });
+    const removed = prepareProfile('removedprofile');
+    const simultaneous = prepareProfile('delete_twice');
+
+    const entries = (userId: string, kind: keyof Catalog) =>
+      request(api.server)
+        .get(`/user/${userId}/${kind}`)
+        .auth(actors.admin.token, { type: 'bearer' });
+
+    requiresAdmin(protectedUser, (id) =>
+      request(api.server).delete(`/users/${id}`),
+    );
+
+    it('сохраняет профиль и его списки при попытке удаления без токена', async () => {
+      await request(api.server)
+        .delete(`/users/${protectedUser.id}`)
+        .expect(401, noToken);
+      await profile(protectedUser.id).expect(200, protectedUser);
+      await summary(protectedUser.id).expect(200, fullSummary);
     });
 
-    it('should return 403 for non-ADMIN user', () => {
-      return request(app.getHttpServer())
-        .delete(`/users/${testUser.id}`)
-        .set('Authorization', `Bearer ${userToken}`)
-        .expect(403);
+    it.each(identifiers)(
+      'запрещает администратору удалить себя по %s',
+      async (by) => {
+        const before = await read(actors.admin.id);
+        await remove(identify(actors.admin, by)).expect(409, cannotDeleteSelf);
+        await profile(actors.admin.id).expect(200, before);
+      },
+    );
+
+    it.each(identifiers)(
+      'защищает от удаления общий гостевой аккаунт по %s',
+      async (by) => {
+        const before = await read(actors.guest.id);
+        await remove(identify(actors.guest, by)).expect(409, cannotDeleteGuest);
+        await profile(actors.guest.id).expect(200, before);
+      },
+    );
+
+    it('удаляет личный аккаунт с ролью GUEST с пустым ответом 200', async () => {
+      await remove(visitor.id).expect(200, '');
+      await profile(visitor.id).expect(404, notFound);
     });
 
-    it('should return 403 for GUEST role', () => {
-      return request(app.getHttpServer())
-        .delete(`/users/${testUser.id}`)
-        .set('Authorization', `Bearer ${guestToken}`)
-        .expect(403);
-    });
+    it.each([
+      { user: byId, by: 'UUID' },
+      { user: byLogin, by: 'username' },
+    ] as const)(
+      'удаляет все четыре списка вместе с аккаунтом по $by',
+      async ({ user, by }) => {
+        await summary(user.id).expect(200, fullSummary);
+        for (const kind of kinds) {
+          const response = await entries(user.id, kind).expect(200);
+          expect(response.body).toHaveLength(fullSummary[kind]);
+        }
 
-    it('should return 409 when admin tries to delete self', () => {
-      return request(app.getHttpServer())
-        .delete(`/users/${adminUser.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(409);
-    });
+        await remove(identify(user, by)).expect(200, '');
 
-    it('should return 404 for non-existent user', () => {
-      return request(app.getHttpServer())
-        .delete('/users/00000000-0000-4000-8000-000000000099')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(404);
-    });
+        await profile(user.id).expect(404, notFound);
+        for (const kind of kinds) {
+          await entries(user.id, kind).expect(200, []);
+        }
+      },
+    );
 
-    it('should hard-delete user and cascade-remove all user-entities', async () => {
-      // Create a disposable user
-      const victim = usersRepository.create({
-        id: '550e8400-e29b-41d4-a716-446655440099',
-        username: 'victim_user',
-        email: 'victim@example.com',
-        name: 'Victim User',
-        passwordHash: '$2b$10$hash',
-        role: UserRole.USER,
-        isActive: true,
-      });
-      await usersRepository.save(victim);
-
-      // Create a book for user_books FK
-      const book = booksRepository.create({
-        id: '660e8400-e29b-41d4-a716-446655440001',
-        title: 'Test Book',
-      });
-      await booksRepository.save(book);
-
-      // Create user-entities for the victim
-      await userBooksRepository.save(
-        userBooksRepository.create({
-          userId: victim.id,
-          bookId: book.id,
-          rating: 80,
-          comment: null,
-          readAt: null,
-        }),
+    it('сохраняет записи другого владельца и все связанные карточки каталога', async () => {
+      const before = await Promise.all(
+        kinds.map((kind) => entries(survivor.id, kind).expect(200)),
       );
-      const moviesRepository =
-        userMoviesRepository.manager.getRepository(Movie);
-      const movie = await moviesRepository.save(
-        moviesRepository.create({ title: 'Test Movie' }),
+      for (const response of before) {
+        expect(response.body).toHaveLength(1);
+      }
+
+      await remove(withCatalog.id).expect(200, '');
+
+      for (const [index, kind] of kinds.entries()) {
+        const after = await entries(survivor.id, kind).expect(200);
+        expect(after.body).toStrictEqual(before[index].body);
+        for (const { id, title } of catalog[kind]) {
+          const card = await request(api.server)
+            .get(`/${kind}/${id}`)
+            .auth(actors.admin.token, { type: 'bearer' })
+            .expect(200);
+          expect(card.body).toMatchObject({ id, title });
+        }
+      }
+    });
+
+    it('прекращает доступ со старым токеном удалённого аккаунта', async () => {
+      await profile(deleted.id, deleted).expect(200);
+      await remove(deleted.id).expect(200, '');
+      await list(deleted).expect(401, inactiveToken);
+      await profile(deleted.id, deleted).expect(401, inactiveToken);
+      await edit(deleted.id, { name: 'После удаления' }, deleted).expect(
+        401,
+        inactiveToken,
       );
-      await userMoviesRepository.save(
-        userMoviesRepository.create({
-          userId: victim.id,
-          movieId: movie.id,
-          rating: 70,
-          comment: null,
-        }),
-      );
-      await userSeriesRepository.save(
-        userSeriesRepository.create({
-          userId: victim.id,
-          seriesId: '880e8400-e29b-41d4-a716-446655440001',
-          rating: 60,
-          comment: null,
-        }),
-      );
-      await userGamesRepository.save(
-        userGamesRepository.create({
-          userId: victim.id,
-          gameId: '990e8400-e29b-41d4-a716-446655440001',
-          rating: 50,
-          comment: null,
-        }),
-      );
-
-      // Verify entities exist
-      expect(
-        await userBooksRepository.count({ where: { userId: victim.id } }),
-      ).toBe(1);
-      expect(
-        await userMoviesRepository.count({ where: { userId: victim.id } }),
-      ).toBe(1);
-      expect(
-        await userSeriesRepository.count({ where: { userId: victim.id } }),
-      ).toBe(1);
-      expect(
-        await userGamesRepository.count({ where: { userId: victim.id } }),
-      ).toBe(1);
-
-      // Delete the user
-      await request(app.getHttpServer())
-        .delete(`/users/${victim.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(200);
-
-      // User should be gone
-      const deletedUser = await usersRepository.findOne({
-        where: { id: victim.id },
-      });
-      expect(deletedUser).toBeNull();
-
-      // All user-entities should be gone
-      expect(
-        await userBooksRepository.count({ where: { userId: victim.id } }),
-      ).toBe(0);
-      expect(
-        await userMoviesRepository.count({ where: { userId: victim.id } }),
-      ).toBe(0);
-      expect(
-        await userSeriesRepository.count({ where: { userId: victim.id } }),
-      ).toBe(0);
-      expect(
-        await userGamesRepository.count({ where: { userId: victim.id } }),
-      ).toBe(0);
-    });
-  });
-
-  describe('PATCH /users/:identifier/role', () => {
-    it('should change user role as ADMIN', async () => {
-      await request(app.getHttpServer())
-        .patch(`/users/${testUser.id}/role`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({
-          role: UserRole.ADMIN,
-        })
-        .expect(200)
-        .expect((res) => {
-          expect(res.body.role).toBe(UserRole.ADMIN);
-        });
-
-      // Restore for other tests: the DB role now drives access with the same JWT
-      await usersRepository.update(testUser.id, { role: UserRole.USER });
     });
 
-    it('should reject invalid role', () => {
-      return request(app.getHttpServer())
-        .patch(`/users/${testUser.id}/role`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({
-          role: 'INVALID',
-        })
-        .expect(422);
+    it('возвращает 404 для профиля и сводки удалённого аккаунта по обоим идентификаторам', async () => {
+      await remove(removed.id).expect(200, '');
+      for (const by of identifiers) {
+        const identifier = identify(removed, by);
+        await profile(identifier).expect(404, notFound);
+        await summary(identifier).expect(404, notFound);
+      }
+      await list(actors.admin, { search: removed.username }).expect(200, []);
     });
 
-    it('should return 403 for non-ADMIN user', () => {
-      return request(app.getHttpServer())
-        .patch(`/users/${testUser.id}/role`)
-        .set('Authorization', `Bearer ${userToken}`)
-        .send({
-          role: UserRole.ADMIN,
-        })
-        .expect(403);
-    });
-
-    it('should return 401 without authentication', () => {
-      return request(app.getHttpServer())
-        .patch(`/users/${testUser.id}/role`)
-        .send({
-          role: UserRole.ADMIN,
-        })
-        .expect(401);
-    });
-  });
-
-  describe('Admin User Management Flow', () => {
-    it('should list all users for ADMIN', () => {
-      return request(app.getHttpServer())
-        .get('/users')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(200);
-    });
-
-    it('should change user role as ADMIN', () => {
-      return request(app.getHttpServer())
-        .patch(`/users/${testUser.id}/role`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({
-          role: UserRole.USER,
-        })
-        .expect(200);
-    });
-  });
-
-  describe('Live role and activity from DB with unchanged JWT', () => {
-    const ACTOR_ID = '550e8400-e29b-41d4-a716-446655440077';
-    let actorToken: string;
-
-    beforeAll(async () => {
-      const actor = await usersRepository.save(
-        usersRepository.create({
-          id: ACTOR_ID,
-          username: 'live_actor',
-          email: 'live-actor@example.com',
-          name: 'Live Actor',
-          passwordHash: '$2b$10$hash',
-          role: UserRole.USER,
-          isActive: true,
-        }),
-      );
-      actorToken = jwtService.generateToken(actor);
-    });
-
-    it('demotion and promotion take effect on the next request with the same JWT', async () => {
-      await request(app.getHttpServer())
-        .patch(`/users/${testUser.id}`)
-        .set('Authorization', `Bearer ${actorToken}`)
-        .send({ name: 'Still Forbidden' })
-        .expect(403);
-
-      await request(app.getHttpServer())
-        .patch(`/users/${ACTOR_ID}/role`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ role: UserRole.ADMIN })
-        .expect(200);
-
-      await request(app.getHttpServer())
-        .patch(`/users/${testUser.id}`)
-        .set('Authorization', `Bearer ${actorToken}`)
-        .send({ name: 'Promoted Edit' })
-        .expect(200);
-
-      await request(app.getHttpServer())
-        .patch(`/users/${ACTOR_ID}/role`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ role: UserRole.USER })
-        .expect(200);
-
-      await request(app.getHttpServer())
-        .patch(`/users/${testUser.id}`)
-        .set('Authorization', `Bearer ${actorToken}`)
-        .send({ name: 'Demoted Edit' })
-        .expect(403);
-    });
-
-    it('deactivation gives 401 and reactivation restores access with the same JWT', async () => {
-      await request(app.getHttpServer())
-        .get(`/users/${ACTOR_ID}`)
-        .set('Authorization', `Bearer ${actorToken}`)
-        .expect(200);
-
-      await request(app.getHttpServer())
-        .patch(`/users/${ACTOR_ID}/deactivate`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(200);
-
-      await request(app.getHttpServer())
-        .get(`/users/${ACTOR_ID}`)
-        .set('Authorization', `Bearer ${actorToken}`)
-        .expect(401);
-
-      await usersRepository.update(ACTOR_ID, { isActive: true });
-
-      await request(app.getHttpServer())
-        .get(`/users/${ACTOR_ID}`)
-        .set('Authorization', `Bearer ${actorToken}`)
-        .expect(200);
-    });
-  });
-
-  describe('Role-Based Access Control', () => {
-    it('USER should not access admin endpoints', () => {
-      return request(app.getHttpServer())
-        .patch(`/users/${adminUser.id}`)
-        .set('Authorization', `Bearer ${userToken}`)
-        .send({
-          name: 'New Name',
-        })
-        .expect(403);
-    });
-
-    it('ADMIN should access all endpoints', () => {
-      return request(app.getHttpServer())
-        .get('/users')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(200);
-    });
-  });
-
-  describe('Validation and Error Handling', () => {
-    it('should validate email format', () => {
-      return request(app.getHttpServer())
-        .patch(`/users/${testUser.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({
-          email: 'invalid-email',
-        })
-        .expect(422);
-    });
-
-    it('should validate username format', () => {
-      return request(app.getHttpServer())
-        .patch(`/users/${testUser.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({
-          username: 'invalid-user!',
-        })
-        .expect(422);
-    });
-
-    it('should handle missing user gracefully', () => {
-      return request(app.getHttpServer())
-        .get('/users/nonexistent-user')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(404);
+    it('при одновременном удалении по UUID и логину удаляет аккаунт ровно один раз', async () => {
+      const responses = await Promise.all([
+        remove(simultaneous.id),
+        remove(simultaneous.username),
+      ]);
+      const [success, failure] = responses.sort((a, b) => a.status - b.status);
+      expect(success.status).toBe(200);
+      expect(success.text).toBe('');
+      expect(failure.status).toBe(404);
+      expect(failure.body).toStrictEqual(notFound);
+      await profile(simultaneous.id).expect(404, notFound);
+      await summary(simultaneous.username).expect(404, notFound);
     });
   });
 });
