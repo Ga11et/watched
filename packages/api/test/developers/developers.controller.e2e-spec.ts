@@ -1,648 +1,742 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment */
-/* eslint-disable @typescript-eslint/no-unsafe-argument */
-/* eslint-disable @typescript-eslint/no-unsafe-member-access */
-import {
-  INestApplication,
-  MiddlewareConsumer,
-  Module,
-  NestModule,
-  RequestMethod,
-  ValidationPipe,
-} from '@nestjs/common';
-import { Test, TestingModule } from '@nestjs/testing';
-import { TypeOrmModule, getRepositoryToken } from '@nestjs/typeorm';
 import request from 'supertest';
-import { App } from 'supertest/types';
-import { DataSource, Repository } from 'typeorm';
-import { AdminMiddleware } from '../../src/auth/admin.middleware';
-import { ApiExceptionFilter } from '../../src/auth/api-exception.filter';
-import { AuthMiddleware } from '../../src/auth/auth.middleware';
-import { AuthModule } from '../../src/auth/auth.module';
-import { JwtService } from '../../src/auth/jwt.service';
-import { AuthorsModule } from '../../src/authors/authors.module';
-import { BooksModule } from '../../src/books/books.module';
-import { ApplicationValidationPipe } from '../../src/common/application-validation.pipe';
-import { DevelopersModule } from '../../src/developers/developers.module';
-import { DirectorsModule } from '../../src/directors/directors.module';
-import { GamesModule } from '../../src/games/games.module';
-import { MoviesModule } from '../../src/movies/movies.module';
-import { PublishersModule } from '../../src/publishers/publishers.module';
-import { SeriesModule } from '../../src/series/series.module';
-import { UserListsModule } from '../../src/user-lists/user-lists.module';
-import { User, UserRole } from '../../src/users/entities/user.entity';
-import { UsersModule } from '../../src/users/users.module';
 import { Developer } from '../../src/developers/entities/developer.entity';
 import { Game } from '../../src/games/entities/game.entity';
-import { Publisher } from '../../src/publishers/entities/publisher.entity';
-import { Book } from '../../src/books/entities/book.entity';
-import { Author } from '../../src/authors/entities/author.entity';
-import { GuestAccount1793042069400 } from '../../src/database/migrations/1793042069400-GuestAccount';
+import { User, UserRole } from '../../src/users/entities/user.entity';
+import {
+  createActor,
+  createActors,
+  expiredToken,
+  MISSING_ID,
+  PNG_IMAGE,
+  startApi,
+  type Actors,
+  type TestApi,
+} from '../support/api';
 
-const TEST_DB_NAME = 'watched_test';
+const readers = ['guest', 'user', 'admin'] as const;
+const missingIds = [MISSING_ID, 'not-a-uuid'];
+const uuid =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const timestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
-const e2eDbConfig = {
-  type: 'postgres' as const,
-  host: process.env.DB_HOST || '127.0.0.1',
-  port: +(process.env.DB_PORT || 33021),
-  username: process.env.DB_USER || 'watched',
-  password: process.env.DB_PASSWORD || 'watched',
-  database: process.env.DB_NAME_TEST || TEST_DB_NAME,
-  dropSchema: true,
-  synchronize: true,
-  autoLoadEntities: true,
-};
-
-const MISSING_ID = '00000000-0000-4000-8000-000000000404';
-
-@Module({
-  imports: [
-    TypeOrmModule.forRoot(e2eDbConfig),
-    AuthModule,
-    UsersModule,
-    AuthorsModule,
-    BooksModule,
-    DevelopersModule,
-    DirectorsModule,
-    GamesModule,
-    MoviesModule,
-    PublishersModule,
-    SeriesModule,
-    UserListsModule,
-  ],
-  providers: [AuthMiddleware, AdminMiddleware],
-})
-class DevelopersControllerTestModule implements NestModule {
-  configure(consumer: MiddlewareConsumer): void {
-    consumer
-      .apply(AuthMiddleware)
-      .forRoutes(
-        { path: 'developers', method: RequestMethod.GET },
-        { path: 'developers/(.*)', method: RequestMethod.GET },
-      );
-    consumer
-      .apply(AuthMiddleware, AdminMiddleware)
-      .forRoutes(
-        { path: 'developers', method: RequestMethod.POST },
-        { path: 'developers/:id', method: RequestMethod.PUT },
-      );
-  }
+function developerBody(developer: Developer) {
+  return {
+    id: developer.id,
+    fullName: developer.fullName,
+    comment: developer.comment,
+    photo: developer.photo,
+    createdAt: developer.createdAt.toISOString(),
+    updatedAt: developer.updatedAt.toISOString(),
+  };
 }
 
+type DeveloperBody = ReturnType<typeof developerBody>;
+type DeveloperWithPhoto = DeveloperBody & { photo: string };
+
+function gameBody(game: Game) {
+  return {
+    id: game.id,
+    title: game.title,
+    completionDate: game.completionDate?.toISOString().slice(0, 10) ?? null,
+    playTimeHours: game.playTimeHours,
+    comment: game.comment,
+    rating: game.rating,
+    cover: game.cover,
+    createdAt: game.createdAt.toISOString(),
+    updatedAt: game.updatedAt.toISOString(),
+  };
+}
+
+function notFound(id: string) {
+  return {
+    status: 404,
+    message: `Разработчик с ID ${id} не найден`,
+    violations: {},
+  };
+}
+
+function invalid(field: string, violation: string, message = violation) {
+  return { status: 422, message, violations: { [field]: violation } };
+}
+
+const invalidFields: Array<{
+  reason: string;
+  fields: Record<string, unknown>;
+  error: ReturnType<typeof invalid>;
+}> = [
+  {
+    reason: 'число вместо названия',
+    fields: { fullName: 123 },
+    error: invalid('fullName', 'fullName must be a string'),
+  },
+  {
+    reason: 'массив вместо комментария',
+    fields: { comment: [] },
+    error: invalid('comment', 'comment must be a string'),
+  },
+  // Для неизвестных полей фильтр берёт первое слово сообщения валидатора.
+  ...[
+    { field: 'extra', value: true },
+    { field: 'id', value: MISSING_ID },
+    { field: 'games', value: [] },
+    { field: 'photo', value: '/uploads/developers/client.png' },
+  ].map(({ field, value }) => ({
+    reason: `запись поля ${field} через JSON`,
+    fields: { [field]: value },
+    error: invalid('property', `property ${field} should not exist`),
+  })),
+];
+
 describe('DevelopersController (e2e)', () => {
-  let app: INestApplication<App>;
-  let adminToken: string;
-  let userToken: string;
-  let originalJwtSecret: string | undefined;
+  let api: TestApi;
+  let actors: Actors;
+  let inactiveToken: string;
+  let demotedToken: string;
+  let catalog: DeveloperBody[];
+  let aster: Developer;
+  let zenith: Developer;
+  let studios: Developer[];
+  let game: Game;
+  let toRename: Developer;
+  let toClear: Developer;
+  let linkedGame: Game;
+  let toKeep: DeveloperWithPhoto;
+  let toRemove: DeveloperWithPhoto;
+  let toDelete: Developer;
+  let sharedGame: Game;
+
+  const unauthorized = [
+    {
+      reason: 'без токена',
+      token: () => null,
+      status: 401,
+      message: 'Authorization token required',
+    },
+    {
+      reason: 'с невалидным токеном',
+      token: () => 'invalid-token',
+      status: 401,
+      message: 'Invalid token',
+    },
+    {
+      reason: 'с просроченным токеном',
+      token: () => expiredToken(actors.admin),
+      status: 401,
+      message: 'Token expired',
+    },
+    {
+      reason: 'с токеном отключённого администратора',
+      token: () => inactiveToken,
+      status: 401,
+      message: 'User not found or inactive',
+    },
+  ];
+
+  const deniedWrites = [
+    ...unauthorized,
+    ...(['guest', 'user'] as const).map((role) => ({
+      reason: `с ролью ${role.toUpperCase()}`,
+      token: () => actors[role].token,
+      status: 403,
+      message: 'Admin access required',
+    })),
+    {
+      reason: 'после отзыва прав администратора при действующем токене',
+      token: () => demotedToken,
+      status: 403,
+      message: 'Admin access required',
+    },
+  ];
+
+  function expectDenied(
+    pending: request.Test,
+    { token, status, message }: (typeof deniedWrites)[number],
+  ) {
+    const bearer = token();
+    if (bearer !== null) pending.auth(bearer, { type: 'bearer' });
+    return pending.expect(status, { status, message, violations: {} });
+  }
+
+  function readDeveloper(id: string, role: keyof Actors = 'guest') {
+    return request(api.server)
+      .get(`/developers/${id}`)
+      .auth(actors[role].token, { type: 'bearer' });
+  }
+
+  function list(role: keyof Actors = 'guest') {
+    return request(api.server)
+      .get('/developers')
+      .auth(actors[role].token, { type: 'bearer' });
+  }
+
+  function deleteDeveloper(id: string) {
+    return request(api.server)
+      .delete(`/developers/${id}`)
+      .auth(actors.admin.token, { type: 'bearer' });
+  }
+
+  async function expectDevelopers(
+    pending: request.Test,
+    expected: DeveloperBody[],
+  ) {
+    const response = await pending.expect(200);
+    expect(response.body).toHaveLength(expected.length);
+    expect(response.body).toEqual(expect.arrayContaining(expected));
+  }
+
+  function expectAster(role: keyof Actors = 'guest') {
+    return readDeveloper(aster.id, role).expect(200, {
+      ...developerBody(aster),
+      games: [gameBody(game)],
+    });
+  }
+
+  async function restoreDeveloper(developer: Developer | DeveloperBody) {
+    const { id, fullName, comment, updatedAt } = developer;
+    await api.db
+      .getRepository(Developer)
+      .update(id, { fullName, comment, updatedAt: new Date(updatedAt) });
+  }
 
   beforeAll(async () => {
-    originalJwtSecret = process.env.JWT_SECRET;
-    process.env.JWT_SECRET = 'developers-controller-e2e-secret';
+    api = await startApi();
+    actors = await createActors(api);
+    const inactive = await createActor(api, {
+      username: 'inactive',
+      role: UserRole.ADMIN,
+    });
+    inactiveToken = inactive.token;
+    await api.db.getRepository(User).update(inactive.id, { isActive: false });
+    const demoted = await createActor(api, {
+      username: 'demoted',
+      role: UserRole.ADMIN,
+    });
+    demotedToken = demoted.token;
+    await api.db
+      .getRepository(User)
+      .update(demoted.id, { role: UserRole.USER });
 
-    if (e2eDbConfig.database !== TEST_DB_NAME) {
-      throw new Error(
-        `E2E tests must run against test DB "${TEST_DB_NAME}". Current database is "${e2eDbConfig.database}".`,
-      );
-    }
+    const developers = api.db.getRepository(Developer);
+    const fixtures = await developers.save(
+      developers.create([
+        {
+          fullName: 'Aster Works',
+          comment: 'Независимая студия',
+          createdAt: new Date('2021-01-01'),
+        },
+        {
+          fullName: 'Zenith Works',
+          createdAt: new Date('2020-01-01'),
+        },
+        {
+          fullName: 'North',
+          comment: 'Первый офис',
+          createdAt: new Date('2023-01-01'),
+        },
+        {
+          fullName: 'South',
+          comment: 'Второй офис',
+          createdAt: new Date('2023-02-01'),
+        },
+        { fullName: 'Twin Peaks', createdAt: new Date('2023-03-01') },
+        ...Array.from({ length: 11 }, (_, i) => ({
+          fullName: `Dynamo Studio ${String(i + 1).padStart(2, '0')}`,
+          comment: 'Партнёр Aster Works',
+          createdAt: new Date(Date.UTC(2022, 0, i + 1)),
+        })),
+      ]),
+    );
+    [aster, zenith, toRename, toClear, toDelete, ...studios] = fixtures;
 
-    const moduleFixture = await Test.createTestingModule({
-      imports: [DevelopersControllerTestModule],
-    }).compile();
+    toKeep = await createWithPhoto('Kite', 'developers-keep.png');
+    toRemove = await createWithPhoto('Indigo', 'developers-remove.png');
+    catalog = [...fixtures.map(developerBody), toKeep, toRemove];
 
-    app = moduleFixture.createNestApplication();
-    app.useGlobalPipes(new ApplicationValidationPipe());
-    app.useGlobalFilters(new ApiExceptionFilter());
-    await app.init();
-
-    const usersRepository = app.get(DataSource).getRepository(User);
-    const jwtService = app.get(JwtService);
-    const [admin, user] = await usersRepository.save([
-      usersRepository.create({
-        name: 'Admin',
-        username: 'developers_admin',
-        email: 'developers_admin@test.dev',
-        passwordHash: 'hash',
-        role: UserRole.ADMIN,
-        isActive: true,
+    const games = api.db.getRepository(Game);
+    game = await games.save(
+      games.create({
+        title: 'The Observatory',
+        rating: 85,
+        playTimeHours: 7.5,
+        completionDate: new Date('2024-06-20'),
+        developers: [aster],
       }),
-      usersRepository.create({
-        name: 'User',
-        username: 'developers_user',
-        email: 'developers_user@test.dev',
-        passwordHash: 'hash',
-        role: UserRole.USER,
-        isActive: true,
-      }),
-    ]);
-    adminToken = jwtService.generateToken(admin);
-    userToken = jwtService.generateToken(user);
+    );
+    await games.save({ title: 'Other Game', developers: [zenith] });
+    linkedGame = await games.save({
+      title: 'Expedition',
+      developers: [toRename],
+    });
+    sharedGame = await games.save({
+      title: 'Summit',
+      developers: [toDelete, zenith],
+    });
   });
 
   afterAll(async () => {
-    process.env.JWT_SECRET = originalJwtSecret;
-    await app?.close();
+    await api?.close();
   });
 
-  const post = (body: Record<string, unknown>, token?: string) => {
-    const pending = request(app.getHttpServer()).post('/developers');
+  describe('GET /developers', () => {
+    it.each(unauthorized)('отказывает в чтении списка $reason', (scenario) =>
+      expectDenied(request(api.server).get('/developers'), scenario),
+    );
 
-    return (
-      token ? pending.set('Authorization', `Bearer ${token}`) : pending
-    ).send(body);
-  };
+    it.each(readers)(
+      'возвращает для %s всех разработчиков без вложенных игр',
+      (role) => expectDevelopers(list(role), catalog),
+    );
+
+    it.each([
+      {
+        order: 'по умолчанию',
+        query: { limit: 1 },
+        names: ['Aster Works'],
+      },
+      {
+        order: 'по названию по возрастанию',
+        query: { sortBy: 'fullName', sortOrder: 'ASC', limit: 2 },
+        names: ['Aster Works', 'Dynamo Studio 01'],
+      },
+      {
+        order: 'по названию в обратном порядке',
+        query: { sortBy: 'fullName', sortOrder: 'DESC', limit: 2 },
+        names: ['Zenith Works', 'Twin Peaks'],
+      },
+      {
+        order: 'по дате создания от старых к новым',
+        query: { sortBy: 'createdAt', limit: 2 },
+        names: ['Zenith Works', 'Aster Works'],
+      },
+    ])('применяет limit после сортировки $order', async ({ query, names }) => {
+      const response = await list().query(query).expect(200);
+      const developers = response.body as DeveloperBody[];
+      expect(developers.map(({ fullName }) => fullName)).toEqual(names);
+    });
+
+    it('возвращает две самые новые студии при сортировке по убыванию даты создания', () =>
+      expectDevelopers(
+        list().query({ sortBy: 'createdAt', sortOrder: 'DESC', limit: 2 }),
+        [toKeep, toRemove],
+      ));
+
+    it.each(['0', '-1', 'abc'])(
+      'игнорирует недопустимое ограничение limit=%s',
+      (limit) => expectDevelopers(list().query({ limit }), catalog),
+    );
+
+    it('возвращает весь список при неизвестном поле сортировки', () =>
+      expectDevelopers(list().query({ sortBy: 'invalid' }), catalog));
+
+    it('при неверном направлении сортировки возвращает 500 без внутренних подробностей', () =>
+      list().query({ sortBy: 'fullName', sortOrder: 'invalid' }).expect(500, {
+        status: 500,
+        message: 'Internal server error',
+        violations: {},
+      }));
+  });
+
+  describe('GET /developers/stats', () => {
+    it.each(unauthorized)(
+      'отказывает в чтении статистики $reason',
+      (scenario) =>
+        expectDenied(request(api.server).get('/developers/stats'), scenario),
+    );
+
+    it.each(readers)(
+      'возвращает для %s число разработчиков, включая студии без игр',
+      (role) =>
+        request(api.server)
+          .get('/developers/stats')
+          .auth(actors[role].token, { type: 'bearer' })
+          .expect(200, { total: catalog.length }),
+    );
+  });
+
+  describe('GET /developers/search', () => {
+    function search(q: string) {
+      return request(api.server).get('/developers/search').query({ q });
+    }
+
+    it.each(unauthorized)('отказывает в поиске $reason', (scenario) =>
+      expectDenied(search('works'), scenario),
+    );
+
+    it.each(readers)(
+      'находит для %s подстроку без учёта регистра только в названии',
+      (role) =>
+        expectDevelopers(
+          search('wOrK').auth(actors[role].token, { type: 'bearer' }),
+          [aster, zenith].map(developerBody),
+        ),
+    );
+
+    it('ограничивает результат первыми десятью названиями по алфавиту', () =>
+      expectDevelopers(
+        search('dynamo').auth(actors.guest.token, { type: 'bearer' }),
+        studios.slice(0, 10).map(developerBody),
+      ));
+
+    it('возвращает первые десять студий по алфавиту при пустом q', () =>
+      expectDevelopers(
+        search('').auth(actors.user.token, { type: 'bearer' }),
+        [aster, ...studios.slice(0, 9)].map(developerBody),
+      ));
+
+    it('возвращает пустой массив при пропуске q в подготовленном каталоге', () =>
+      request(api.server)
+        .get('/developers/search')
+        .auth(actors.user.token, { type: 'bearer' })
+        .expect(200, []));
+
+    it('возвращает пустой массив, если совпадений нет', () =>
+      search('unknown')
+        .auth(actors.user.token, { type: 'bearer' })
+        .expect(200, []));
+  });
+
+  describe('GET /developers/:id', () => {
+    it.each(unauthorized)('отказывает в чтении карточки $reason', (scenario) =>
+      expectDenied(
+        request(api.server).get(`/developers/${aster.id}`),
+        scenario,
+      ),
+    );
+
+    it.each(readers)(
+      'возвращает для %s карточку только с играми этого разработчика',
+      (role) => expectAster(role),
+    );
+
+    it('возвращает пустой массив игр для разработчика без связей', () =>
+      readDeveloper(studios[0].id).expect(200, {
+        ...developerBody(studios[0]),
+        games: [],
+      }));
+
+    it.each(missingIds)('возвращает 404 для ID %s', (id) =>
+      readDeveloper(id).expect(404, notFound(id)),
+    );
+  });
+
+  async function createWithPhoto(fullName: string, fileName: string) {
+    const response = await request(api.server)
+      .post('/developers')
+      .auth(actors.admin.token, { type: 'bearer' })
+      .field('fullName', fullName)
+      .attach('photo', PNG_IMAGE, fileName)
+      .expect(201);
+    return response.body as DeveloperWithPhoto;
+  }
+
+  async function expectPng(path: string) {
+    const image = await request(api.server)
+      .get(path)
+      .expect(200)
+      .expect('Content-Type', 'image/png');
+    expect(image.body).toEqual(PNG_IMAGE);
+  }
 
   describe('POST /developers', () => {
-    it('returns a field violation for a blank fullName', async () => {
-      const response = await post({ fullName: '   ' }, adminToken).expect(422);
+    it.each(deniedWrites)(
+      'не создаёт разработчика $reason',
+      async (scenario) => {
+        await expectDenied(
+          request(api.server)
+            .post('/developers')
+            .send({ fullName: 'Larian Studios' }),
+          scenario,
+        );
+        await expectDevelopers(list(), catalog);
+      },
+    );
 
-      expect(response.body).toEqual({
-        status: 422,
-        message: 'Произошла ошибка при создании разработчика',
-        violations: { fullName: 'Название разработчика обязательно' },
-      });
+    it('отказывает гостю до проверки обязательных полей', async () => {
+      await request(api.server)
+        .post('/developers')
+        .auth(actors.guest.token, { type: 'bearer' })
+        .send({})
+        .expect(403, {
+          status: 403,
+          message: 'Admin access required',
+          violations: {},
+        });
+      await expectDevelopers(list(), catalog);
     });
 
-    it('returns empty violations without a token', async () => {
-      const response = await post({ fullName: 'Valid' }).expect(401);
+    it.each([
+      {
+        description: 'с комментарием',
+        fields: { fullName: 'Larian Studios', comment: 'Бельгия' },
+      },
+      { description: 'только с названием', fields: { fullName: 'Remedy' } },
+    ])(
+      'сохраняет созданного администратором разработчика $description',
+      async ({ fields }) => {
+        const response = await request(api.server)
+          .post('/developers')
+          .auth(actors.admin.token, { type: 'bearer' })
+          .send(fields)
+          .expect(201);
+        const created = response.body as DeveloperBody;
+        try {
+          expect(created.id).toMatch(uuid);
+          expect(created.createdAt).toMatch(timestamp);
+          expect(created.updatedAt).toMatch(timestamp);
+          expect(created).toEqual({
+            id: created.id,
+            comment: null,
+            photo: null,
+            ...fields,
+            createdAt: created.createdAt,
+            updatedAt: created.updatedAt,
+          });
+          await readDeveloper(created.id).expect(200, {
+            ...created,
+            games: [],
+          });
+        } finally {
+          await deleteDeveloper(created.id).expect(200);
+        }
+      },
+    );
 
-      expect(response.body).toEqual({
-        status: 401,
-        message: 'Authorization token required',
-        violations: {},
-      });
+    it('публикует загруженный логотип без авторизации по адресу из карточки', async () => {
+      const created = await createWithPhoto(
+        'Supergiant Games',
+        'developers-create.png',
+      );
+      try {
+        expect(created.photo).toMatch(
+          /^\/uploads\/developers\/\d+-developers-create\.png$/,
+        );
+        await readDeveloper(created.id).expect(200, {
+          ...created,
+          fullName: 'Supergiant Games',
+          comment: null,
+          games: [],
+        });
+        await expectPng(created.photo);
+      } finally {
+        await deleteDeveloper(created.id).expect(200);
+      }
     });
 
-    it('returns empty violations for a non-admin', async () => {
-      const response = await post({ fullName: 'Valid' }, userToken).expect(403);
+    it('отклоняет загрузку логотипа в поле logo вместо photo', async () => {
+      await request(api.server)
+        .post('/developers')
+        .auth(actors.admin.token, { type: 'bearer' })
+        .field('fullName', 'Supergiant Games')
+        .attach('logo', PNG_IMAGE, 'developers-invalid.png')
+        .expect(400, {
+          status: 400,
+          message: 'Unexpected field - logo',
+          violations: {},
+        });
+      await expectDevelopers(list(), catalog);
+    });
 
-      expect(response.body).toEqual({
-        status: 403,
-        message: 'Admin access required',
-        violations: {},
-      });
+    it.each([
+      ...invalidFields,
+      {
+        reason: 'отсутствие названия',
+        fields: { fullName: undefined },
+        error: invalid('fullName', 'fullName must be a string'),
+      },
+      {
+        reason: 'null вместо названия',
+        fields: { fullName: null },
+        error: invalid('fullName', 'fullName must be a string'),
+      },
+      {
+        reason: 'название из пробелов',
+        fields: { fullName: '   ' },
+        error: invalid(
+          'fullName',
+          'Название разработчика обязательно',
+          'Произошла ошибка при создании разработчика',
+        ),
+      },
+    ])('отклоняет $reason', async ({ fields, error }) => {
+      await request(api.server)
+        .post('/developers')
+        .auth(actors.admin.token, { type: 'bearer' })
+        .send({ fullName: 'Larian Studios', ...fields })
+        .expect(422, error);
+      await expectDevelopers(list(), catalog);
     });
   });
 
   describe('PUT /developers/:id', () => {
-    it('returns a field violation for a blank fullName', async () => {
-      const created = await post(
-        { fullName: 'Before update' },
-        adminToken,
-      ).expect(201);
+    function update(id: string) {
+      return request(api.server)
+        .put(`/developers/${id}`)
+        .auth(actors.admin.token, { type: 'bearer' });
+    }
 
-      const response = await request(app.getHttpServer())
-        .put(`/developers/${(created.body as { id: string }).id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ fullName: '   ' })
-        .expect(422);
+    function updatedTimestamp(response: request.Response) {
+      const { updatedAt } = response.body as Pick<DeveloperBody, 'updatedAt'>;
+      expect(updatedAt).toMatch(timestamp);
+      return updatedAt;
+    }
 
-      expect(response.body).toEqual({
-        status: 422,
-        message: 'Произошла ошибка при обновлении разработчика',
-        violations: { fullName: 'Название разработчика не может быть пустым' },
-      });
+    it.each(deniedWrites)('не изменяет карточку $reason', async (scenario) => {
+      await expectDenied(
+        request(api.server)
+          .put(`/developers/${aster.id}`)
+          .send({ fullName: 'Новое название' }),
+        scenario,
+      );
+      await expectAster();
     });
-  });
 
-  describe('GET /developers/:id', () => {
-    it('returns empty violations when the record is missing', async () => {
-      const response = await request(app.getHttpServer())
-        .get(`/developers/${MISSING_ID}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(404);
-
-      expect(response.body).toEqual({
-        status: 404,
-        message: `Разработчик с ID ${MISSING_ID} не найден`,
-        violations: {},
-      });
-    });
-  });
-
-  describe('Токен из POST /auth/guest', () => {
-    let guestAccountToken: string;
-
-    beforeAll(async () => {
-      const queryRunner = app.get(DataSource).createQueryRunner();
-
+    it('при переименовании администратором сохраняет комментарий и связь с игрой', async () => {
+      const fullName = 'North Star';
       try {
-        await new GuestAccount1793042069400().up(queryRunner);
+        const response = await update(toRename.id)
+          .send({ fullName })
+          .expect(200);
+        const saved = {
+          ...developerBody(toRename),
+          fullName,
+          updatedAt: updatedTimestamp(response),
+          games: [gameBody(linkedGame)],
+        };
+        // PUT возвращает null для пропущенного комментария, GET — сохранённое значение.
+        expect(response.body).toEqual({ ...saved, comment: null });
+        await readDeveloper(toRename.id).expect(200, saved);
       } finally {
-        await queryRunner.release();
+        await restoreDeveloper(toRename);
       }
-
-      const response = await request(app.getHttpServer())
-        .post('/auth/guest')
-        .expect(200);
-      guestAccountToken = response.body.token;
     });
 
-    it('GET /developers возвращает 200, POST /developers возвращает 403', async () => {
-      await request(app.getHttpServer())
-        .get('/developers')
-        .set('Authorization', `Bearer ${guestAccountToken}`)
-        .expect(200);
-      await request(app.getHttpServer())
-        .post('/developers')
-        .set('Authorization', `Bearer ${guestAccountToken}`)
-        .send({})
-        .expect(403);
+    it('очищает комментарий по null, сохраняя название', async () => {
+      try {
+        const response = await update(toClear.id)
+          .send({ comment: null })
+          .expect(200);
+        const { fullName, ...rest } = developerBody(toClear);
+        const updated = {
+          ...rest,
+          comment: null,
+          updatedAt: updatedTimestamp(response),
+          games: [],
+        };
+        expect(response.body).toEqual(updated);
+        await readDeveloper(toClear.id).expect(200, { ...updated, fullName });
+      } finally {
+        await restoreDeveloper(toClear);
+      }
     });
-  });
-});
 
-/**
- * E2E тесты модуля developers.
- * Публичных эндпоинтов нет: все GET защищены как минимум ролью GUEST.
- */
-
-@Module({
-  imports: [
-    TypeOrmModule.forRoot(e2eDbConfig),
-    TypeOrmModule.forFeature([Game, Publisher, Book, Author]),
-    AuthModule,
-    UsersModule,
-    DevelopersModule,
-  ],
-  providers: [AuthMiddleware, AdminMiddleware],
-})
-class DevelopersE2ETestModule implements NestModule {
-  configure(consumer: MiddlewareConsumer): void {
-    consumer
-      .apply(AuthMiddleware)
-      .forRoutes(
-        { path: 'developers', method: RequestMethod.GET },
-        { path: 'developers/(.*)', method: RequestMethod.GET },
-      );
-    consumer
-      .apply(AuthMiddleware, AdminMiddleware)
-      .forRoutes(
-        { path: 'developers', method: RequestMethod.POST },
-        { path: 'developers/:id', method: RequestMethod.PUT },
-        { path: 'developers/:id', method: RequestMethod.DELETE },
-      );
-  }
-}
-
-describe('Developers Module E2E Tests', () => {
-  let app: INestApplication;
-  let usersRepository: Repository<User>;
-  let developersRepository: Repository<Developer>;
-  let jwtService: JwtService;
-
-  let adminToken: string;
-  let userToken: string;
-  let guestToken: string;
-  let testDeveloper: Developer;
-
-  beforeAll(async () => {
-    process.env.JWT_SECRET = 'test-secret-developers-e2e';
-    jest.setTimeout(20000);
-
-    if (e2eDbConfig.database !== TEST_DB_NAME) {
-      throw new Error(
-        `E2E tests must run against test DB "${TEST_DB_NAME}". Current database is "${e2eDbConfig.database}".`,
-      );
+    async function expectPhotoUpdate(
+      developer: DeveloperWithPhoto,
+      removePhoto: boolean,
+      photo: string | null,
+    ) {
+      const response = await update(developer.id)
+        .field('removePhoto', String(removePhoto))
+        .expect(200);
+      const { fullName, ...rest } = developer;
+      const updated = {
+        ...rest,
+        photo,
+        updatedAt: updatedTimestamp(response),
+        games: [],
+      };
+      expect(response.body).toEqual({ ...updated, removePhoto });
+      await readDeveloper(developer.id).expect(200, { ...updated, fullName });
     }
 
-    const moduleFixture: TestingModule = await Test.createTestingModule({
-      imports: [DevelopersE2ETestModule],
-    }).compile();
+    it('оставляет логотип доступным при removePhoto=false в форме', async () => {
+      try {
+        await expectPhotoUpdate(toKeep, false, toKeep.photo);
+        await expectPng(toKeep.photo);
+      } finally {
+        await restoreDeveloper(toKeep);
+      }
+    });
 
-    app = moduleFixture.createNestApplication();
-    app.useGlobalPipes(
-      new ValidationPipe({
-        errorHttpStatusCode: 422,
-        transform: true,
-        whitelist: true,
-        forbidNonWhitelisted: false,
-      }),
-    );
-    await app.init();
+    it('убирает логотип из карточки и прекращает его раздачу при removePhoto=true', async () => {
+      await expectPng(toRemove.photo);
+      try {
+        await expectPhotoUpdate(toRemove, true, null);
+        await request(api.server).get(toRemove.photo).expect(404);
+      } finally {
+        // Повторная загрузка восстанавливает изображение по новому адресу в каталоге.
+        const restored = await update(toRemove.id)
+          .attach('photo', PNG_IMAGE, 'developers-restore.png')
+          .expect(200);
+        toRemove.photo = (
+          restored.body as Pick<DeveloperWithPhoto, 'photo'>
+        ).photo;
+        await restoreDeveloper(toRemove);
+      }
+    });
 
-    const dataSource = moduleFixture.get(DataSource);
-    const [{ current_database: actualDb }] = await dataSource.query(
-      'SELECT current_database() AS current_database',
+    it.each([
+      ...invalidFields,
+      ...['   ', null].map((fullName) => ({
+        reason:
+          fullName === null ? 'null вместо названия' : 'название из пробелов',
+        fields: { fullName },
+        error: invalid(
+          'fullName',
+          'Название разработчика не может быть пустым',
+          'Произошла ошибка при обновлении разработчика',
+        ),
+      })),
+    ])(
+      'отклоняет $reason и сохраняет прежнюю карточку',
+      async ({ fields, error }) => {
+        await update(aster.id)
+          .send({ comment: 'Новый комментарий', ...fields })
+          .expect(422, error);
+        await expectAster();
+      },
     );
-    if (actualDb !== TEST_DB_NAME) {
-      await app.close();
-      throw new Error(
-        `Connected to database "${actualDb}" instead of test DB "${TEST_DB_NAME}". Aborting.`,
+
+    it.each(missingIds)('возвращает 404 для ID %s', (id) =>
+      update(id).send({ fullName: 'Новое название' }).expect(404, notFound(id)),
+    );
+  });
+
+  describe('DELETE /developers/:id', () => {
+    it.each(deniedWrites)('не удаляет карточку $reason', async (scenario) => {
+      await expectDenied(
+        request(api.server).delete(`/developers/${aster.id}`),
+        scenario,
       );
-    }
-
-    usersRepository = moduleFixture.get(getRepositoryToken(User));
-    developersRepository = moduleFixture.get(getRepositoryToken(Developer));
-    jwtService = moduleFixture.get(JwtService);
-
-    const [adminUser, plainUser, guestUser] = [
-      usersRepository.create({
-        id: '550e8400-e29b-41d4-a716-446655440001',
-        username: 'admin',
-        email: 'admin@example.com',
-        name: 'Admin',
-        passwordHash: '$2b$10$hash',
-        role: UserRole.ADMIN,
-        isActive: true,
-      }),
-      usersRepository.create({
-        id: '550e8400-e29b-41d4-a716-446655440002',
-        username: 'user',
-        email: 'user@example.com',
-        name: 'User',
-        passwordHash: '$2b$10$hash',
-        role: UserRole.USER,
-        isActive: true,
-      }),
-      usersRepository.create({
-        id: '550e8400-e29b-41d4-a716-446655440003',
-        username: 'guest',
-        email: 'guest@example.com',
-        name: 'Guest',
-        passwordHash: '$2b$10$hash',
-        role: UserRole.GUEST,
-        isActive: true,
-      }),
-    ];
-    await usersRepository.save([adminUser, plainUser, guestUser]);
-
-    adminToken = jwtService.generateToken(adminUser);
-    userToken = jwtService.generateToken(plainUser);
-    guestToken = jwtService.generateToken(guestUser);
-
-    testDeveloper = developersRepository.create({
-      id: '660e8400-e29b-41d4-a716-446655440001',
-      fullName: 'CD Projekt Red',
-      comment: null,
-      photo: null,
-    });
-    await developersRepository.save(testDeveloper);
-  });
-
-  afterAll(async () => {
-    if (app) await app.close();
-  });
-
-  describe('Доступ по ролям: GET (только для авторизованных)', () => {
-    it('GET /developers без токена возвращает 401', () => {
-      return request(app.getHttpServer()).get('/developers').expect(401);
+      await expectAster();
     });
 
-    it('GET /developers/stats без токена возвращает 401', () => {
-      return request(app.getHttpServer()).get('/developers/stats').expect(401);
-    });
-
-    it('GET /developers/search без токена возвращает 401', () => {
-      return request(app.getHttpServer())
-        .get('/developers/search?q=CD')
-        .expect(401);
-    });
-
-    it('GET /developers/:id без токена возвращает 401', () => {
-      return request(app.getHttpServer())
-        .get(`/developers/${testDeveloper.id}`)
-        .expect(401);
-    });
-
-    it('GET /developers с токеном GUEST возвращает 200 и массив', () => {
-      return request(app.getHttpServer())
-        .get('/developers')
-        .set('Authorization', `Bearer ${guestToken}`)
-        .expect(200)
-        .expect((res) => expect(Array.isArray(res.body)).toBe(true));
-    });
-
-    it('GET /developers/stats с токеном GUEST возвращает 200 и total', () => {
-      return request(app.getHttpServer())
-        .get('/developers/stats')
-        .set('Authorization', `Bearer ${guestToken}`)
-        .expect(200)
-        .expect((res) => {
-          expect(res.body).toHaveProperty('total');
-          expect(typeof res.body.total).toBe('number');
+    it('при удалении одной студии администратором снимает связи игры с обеими студиями', async () => {
+      const readGame = () =>
+        request(api.server)
+          .get(`/games/${sharedGame.id}`)
+          .auth(actors.guest.token, { type: 'bearer' });
+      const before = await readGame().expect(200);
+      const { developers } = before.body as { developers: DeveloperBody[] };
+      expect(developers).toHaveLength(2);
+      expect(developers).toEqual(
+        expect.arrayContaining([toDelete, zenith].map(developerBody)),
+      );
+      try {
+        await deleteDeveloper(toDelete.id).expect(200, '');
+        await readDeveloper(toDelete.id).expect(404, notFound(toDelete.id));
+        await readGame().expect(200, {
+          ...gameBody(sharedGame),
+          developers: [],
+          publishers: [],
         });
+      } finally {
+        await api.db.getRepository(Developer).save(toDelete);
+        await api.db.getRepository(Game).save(sharedGame);
+      }
     });
 
-    it('GET /developers/search?q= с токеном GUEST возвращает 200', () => {
-      return request(app.getHttpServer())
-        .get('/developers/search?q=CD')
-        .set('Authorization', `Bearer ${guestToken}`)
-        .expect(200)
-        .expect((res) => expect(Array.isArray(res.body)).toBe(true));
-    });
-
-    it('GET /developers/:id с токеном GUEST возвращает 200', () => {
-      return request(app.getHttpServer())
-        .get(`/developers/${testDeveloper.id}`)
-        .set('Authorization', `Bearer ${guestToken}`)
-        .expect(200)
-        .expect((res) => {
-          expect(res.body.id).toBe(testDeveloper.id);
-          expect(res.body.fullName).toBe(testDeveloper.fullName);
-        });
-    });
-
-    it('GET /developers с USER и ADMIN возвращает 200', async () => {
-      await request(app.getHttpServer())
-        .get('/developers')
-        .set('Authorization', `Bearer ${userToken}`)
-        .expect(200);
-      await request(app.getHttpServer())
-        .get('/developers')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(200);
-    });
-  });
-
-  describe('Доступ по ролям: POST /developers', () => {
-    it('POST без токена возвращает 401', () => {
-      return request(app.getHttpServer())
-        .post('/developers')
-        .send({ fullName: 'Разработчик' })
-        .expect(401);
-    });
-
-    it('POST с USER/GUEST возвращает 403', async () => {
-      await request(app.getHttpServer())
-        .post('/developers')
-        .set('Authorization', `Bearer ${userToken}`)
-        .send({ fullName: 'Разработчик' })
-        .expect(403);
-      await request(app.getHttpServer())
-        .post('/developers')
-        .set('Authorization', `Bearer ${guestToken}`)
-        .send({ fullName: 'Разработчик' })
-        .expect(403);
-    });
-
-    it('POST с ADMIN возвращает 201', () => {
-      return request(app.getHttpServer())
-        .post('/developers')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ fullName: 'Larian Studios', comment: 'Разработчик' })
-        .expect(201)
-        .expect((res) => {
-          expect(res.body.id).toBeDefined();
-          expect(res.body.fullName).toBe('Larian Studios');
-        });
-    });
-  });
-
-  describe('Доступ по ролям: PUT и DELETE', () => {
-    it('PUT без токена возвращает 401', () => {
-      return request(app.getHttpServer())
-        .put(`/developers/${testDeveloper.id}`)
-        .send({ fullName: 'Обновлено' })
-        .expect(401);
-    });
-
-    it('PUT с USER/GUEST возвращает 403', async () => {
-      await request(app.getHttpServer())
-        .put(`/developers/${testDeveloper.id}`)
-        .set('Authorization', `Bearer ${userToken}`)
-        .send({ fullName: 'Обновлено' })
-        .expect(403);
-      await request(app.getHttpServer())
-        .put(`/developers/${testDeveloper.id}`)
-        .set('Authorization', `Bearer ${guestToken}`)
-        .send({ fullName: 'Обновлено' })
-        .expect(403);
-    });
-
-    it('PUT с ADMIN возвращает 200', async () => {
-      await request(app.getHttpServer())
-        .put(`/developers/${testDeveloper.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ fullName: 'CD Projekt Red (обновлено)' })
-        .expect(200);
-      await developersRepository.update(testDeveloper.id, {
-        fullName: testDeveloper.fullName,
-      });
-    });
-
-    let developerToDelete: Developer;
-    beforeAll(async () => {
-      developerToDelete = developersRepository.create({
-        fullName: 'На удаление',
-      });
-      await developersRepository.save(developerToDelete);
-    });
-
-    it('DELETE без токена возвращает 401', () => {
-      return request(app.getHttpServer())
-        .delete(`/developers/${developerToDelete.id}`)
-        .expect(401);
-    });
-
-    it('DELETE с USER/GUEST возвращает 403', async () => {
-      await request(app.getHttpServer())
-        .delete(`/developers/${developerToDelete.id}`)
-        .set('Authorization', `Bearer ${userToken}`)
-        .expect(403);
-      await request(app.getHttpServer())
-        .delete(`/developers/${developerToDelete.id}`)
-        .set('Authorization', `Bearer ${guestToken}`)
-        .expect(403);
-    });
-
-    it('DELETE с ADMIN возвращает 200', async () => {
-      await request(app.getHttpServer())
-        .delete(`/developers/${developerToDelete.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(200);
-      const found = await developersRepository.findOne({
-        where: { id: developerToDelete.id },
-      });
-      expect(found).toBeNull();
-    });
-  });
-
-  describe('Крайние сценарии: создание', () => {
-    it('POST с пустым fullName возвращает 422', () => {
-      return request(app.getHttpServer())
-        .post('/developers')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ fullName: '   ' })
-        .expect(422)
-        .expect((res) => expect(res.body.violations).toBeDefined());
-    });
-  });
-
-  describe('Крайние сценарии: получение', () => {
-    it('GET /developers/:id с несуществующим UUID возвращает 404', () => {
-      return request(app.getHttpServer())
-        .get('/developers/550e8400-e29b-41d4-a716-446655440099')
-        .set('Authorization', `Bearer ${guestToken}`)
-        .expect(404);
-    });
-
-    it('GET /developers/:id с невалидным UUID возвращает 404 или 400', async () => {
-      const res = await request(app.getHttpServer())
-        .get('/developers/not-a-uuid')
-        .set('Authorization', `Bearer ${guestToken}`);
-      expect([400, 404]).toContain(res.status);
-    });
-  });
-
-  describe('Крайние сценарии: обновление и удаление', () => {
-    it('PUT с пустым fullName возвращает 422', () => {
-      return request(app.getHttpServer())
-        .put(`/developers/${testDeveloper.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ fullName: '   ' })
-        .expect(422);
-    });
-
-    it('PUT с несуществующим id возвращает 404', () => {
-      return request(app.getHttpServer())
-        .put('/developers/550e8400-e29b-41d4-a716-446655440099')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ fullName: 'Имя' })
-        .expect(404);
-    });
-
-    it('DELETE с несуществующим id возвращает 404', () => {
-      return request(app.getHttpServer())
-        .delete('/developers/550e8400-e29b-41d4-a716-446655440099')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(404);
-    });
-  });
-
-  describe('Крайние сценарии: список и фильтры', () => {
-    it('GET /developers?sortBy=fullName&sortOrder=ASC возвращает 200', () => {
-      return request(app.getHttpServer())
-        .get('/developers?sortBy=fullName&sortOrder=ASC')
-        .set('Authorization', `Bearer ${guestToken}`)
-        .expect(200)
-        .expect((res) => expect(Array.isArray(res.body)).toBe(true));
-    });
-
-    it('GET /developers?limit=1 возвращает не более 1', () => {
-      return request(app.getHttpServer())
-        .get('/developers?limit=1')
-        .set('Authorization', `Bearer ${guestToken}`)
-        .expect(200)
-        .expect((res) => {
-          expect(Array.isArray(res.body)).toBe(true);
-          expect(res.body.length).toBeLessThanOrEqual(1);
-        });
-    });
-  });
-
-  describe('Невалидный токен', () => {
-    it('GET /developers с невалидным токеном возвращает 401', () => {
-      return request(app.getHttpServer())
-        .get('/developers')
-        .set('Authorization', 'Bearer invalid-token')
-        .expect(401);
-    });
-
-    it('POST /developers с невалидным токеном возвращает 401', () => {
-      return request(app.getHttpServer())
-        .post('/developers')
-        .set('Authorization', 'Bearer invalid-token')
-        .send({ fullName: 'Имя' })
-        .expect(401);
-    });
+    it.each(missingIds)('возвращает 404 для ID %s', (id) =>
+      deleteDeveloper(id).expect(404, notFound(id)),
+    );
   });
 });

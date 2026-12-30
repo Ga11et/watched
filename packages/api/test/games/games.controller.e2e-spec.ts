@@ -1,664 +1,696 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment */
-/* eslint-disable @typescript-eslint/no-unsafe-argument */
-/* eslint-disable @typescript-eslint/no-unsafe-member-access */
-import {
-  INestApplication,
-  MiddlewareConsumer,
-  Module,
-  NestModule,
-  RequestMethod,
-  ValidationPipe,
-} from '@nestjs/common';
-import { Test, TestingModule } from '@nestjs/testing';
-import { TypeOrmModule, getRepositoryToken } from '@nestjs/typeorm';
 import request from 'supertest';
-import { App } from 'supertest/types';
-import { DataSource, Repository } from 'typeorm';
-import { AdminMiddleware } from '../../src/auth/admin.middleware';
-import { ApiExceptionFilter } from '../../src/auth/api-exception.filter';
-import { AuthMiddleware } from '../../src/auth/auth.middleware';
-import { AuthModule } from '../../src/auth/auth.module';
-import { JwtService } from '../../src/auth/jwt.service';
-import { AuthorsModule } from '../../src/authors/authors.module';
-import { BooksModule } from '../../src/books/books.module';
-import { ApplicationValidationPipe } from '../../src/common/application-validation.pipe';
-import { DevelopersModule } from '../../src/developers/developers.module';
-import { DirectorsModule } from '../../src/directors/directors.module';
-import { GamesModule } from '../../src/games/games.module';
-import { MoviesModule } from '../../src/movies/movies.module';
-import { PublishersModule } from '../../src/publishers/publishers.module';
-import { SeriesModule } from '../../src/series/series.module';
-import { UserListsModule } from '../../src/user-lists/user-lists.module';
-import { User, UserRole } from '../../src/users/entities/user.entity';
-import { UsersModule } from '../../src/users/users.module';
+import { Developer } from '../../src/developers/entities/developer.entity';
 import { Game } from '../../src/games/entities/game.entity';
-import { Book } from '../../src/books/entities/book.entity';
-import { Author } from '../../src/authors/entities/author.entity';
-import { GuestAccount1793042069400 } from '../../src/database/migrations/1793042069400-GuestAccount';
+import { Publisher } from '../../src/publishers/entities/publisher.entity';
+import { User, UserRole } from '../../src/users/entities/user.entity';
+import {
+  type Actors,
+  createActor,
+  createActors,
+  expiredToken,
+  MISSING_ID,
+  PNG_IMAGE,
+  startApi,
+  type TestApi,
+} from '../support/api';
 
-const TEST_DB_NAME = 'watched_test';
+const readers = ['guest', 'user', 'admin'] as const;
+const missingGames = [MISSING_ID, 'not-a-uuid'];
+const timestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const uuid =
+  /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 
-const e2eDbConfig = {
-  type: 'postgres' as const,
-  host: process.env.DB_HOST || '127.0.0.1',
-  port: +(process.env.DB_PORT || 33021),
-  username: process.env.DB_USER || 'watched',
-  password: process.env.DB_PASSWORD || 'watched',
-  database: process.env.DB_NAME_TEST || TEST_DB_NAME,
-  dropSchema: true,
-  synchronize: true,
-  autoLoadEntities: true,
-};
-
-const MISSING_ID = '00000000-0000-4000-8000-000000000404';
-
-@Module({
-  imports: [
-    TypeOrmModule.forRoot(e2eDbConfig),
-    AuthModule,
-    UsersModule,
-    AuthorsModule,
-    BooksModule,
-    DevelopersModule,
-    DirectorsModule,
-    GamesModule,
-    MoviesModule,
-    PublishersModule,
-    SeriesModule,
-    UserListsModule,
-  ],
-  providers: [AuthMiddleware, AdminMiddleware],
-})
-class GamesControllerTestModule implements NestModule {
-  configure(consumer: MiddlewareConsumer): void {
-    consumer
-      .apply(AuthMiddleware)
-      .forRoutes(
-        { path: 'games', method: RequestMethod.GET },
-        { path: 'games/(.*)', method: RequestMethod.GET },
-      );
-    consumer
-      .apply(AuthMiddleware, AdminMiddleware)
-      .forRoutes(
-        { path: 'games', method: RequestMethod.POST },
-        { path: 'games/:id', method: RequestMethod.PUT },
-      );
-  }
+function companyBody(company: Publisher | Developer) {
+  return {
+    id: company.id,
+    fullName: company.fullName,
+    comment: company.comment,
+    photo: company.photo,
+    createdAt: company.createdAt.toISOString(),
+    updatedAt: company.updatedAt.toISOString(),
+  };
 }
 
+function gameBody(game: Game) {
+  return {
+    id: game.id,
+    title: game.title,
+    completionDate: game.completionDate?.toISOString().slice(0, 10) ?? null,
+    playTimeHours: game.playTimeHours,
+    rating: game.rating,
+    comment: game.comment,
+    cover: game.cover,
+    publishers: game.publishers.map(companyBody),
+    developers: game.developers.map(companyBody),
+    createdAt: game.createdAt.toISOString(),
+    updatedAt: game.updatedAt.toISOString(),
+  };
+}
+
+type GameBody = ReturnType<typeof gameBody>;
+type CreatedGame = GameBody & { completionDate: string };
+
+function notFound(id: string) {
+  return { status: 404, message: `Игра с ID ${id} не найдена`, violations: {} };
+}
+
+function invalid(field: string, violation: string, message = violation) {
+  return { status: 422, message, violations: { [field]: violation } };
+}
+
+// Для сообщений валидатора фильтр берёт первое слово в качестве ключа.
+const invalidFields = [
+  {
+    reason: 'число в поле названия',
+    fields: { title: 10 },
+    error: invalid('title', 'title must be a string'),
+  },
+  {
+    reason: 'неверный формат даты прохождения',
+    fields: { completionDate: 'вчера' },
+    error: invalid(
+      'completionDate',
+      'completionDate must be a valid ISO 8601 date string',
+    ),
+  },
+  {
+    reason: 'невалидный UUID издателя',
+    fields: { publisherIds: ['invalid'] },
+    error: invalid('each', 'each value in publisherIds must be a UUID'),
+  },
+  {
+    reason: 'невалидный UUID разработчика',
+    fields: { developerIds: ['invalid'] },
+    error: invalid('each', 'each value in developerIds must be a UUID'),
+  },
+  {
+    reason: 'неизвестное поле',
+    fields: { extra: true },
+    error: invalid('property', 'property extra should not exist'),
+  },
+  {
+    reason: 'переданный в теле идентификатор игры',
+    fields: { id: MISSING_ID },
+    error: invalid('property', 'property id should not exist'),
+  },
+];
+
 describe('GamesController (e2e)', () => {
-  let app: INestApplication<App>;
-  let adminToken: string;
-  let userToken: string;
-  let originalJwtSecret: string | undefined;
+  let api: TestApi;
+  let actors: Actors;
+  let inactiveToken: string;
+  let publisher: Publisher;
+  let otherPublisher: Publisher;
+  let developer: Developer;
+  let otherDeveloper: Developer;
+  let catalog: Game[];
+  let hades: Game;
+  let unchanged: Game;
+  let toEdit: Game;
+  let toReplace: Game;
+  let toClear: Game;
+  let toDelete: Game;
+
+  const unauthorized = [
+    {
+      reason: 'без токена',
+      token: () => null,
+      status: 401,
+      message: 'Authorization token required',
+    },
+    {
+      reason: 'с невалидным токеном',
+      token: () => 'invalid-token',
+      status: 401,
+      message: 'Invalid token',
+    },
+    {
+      reason: 'с просроченным токеном',
+      token: () => expiredToken(actors.admin),
+      status: 401,
+      message: 'Token expired',
+    },
+    {
+      reason: 'с токеном отключённого администратора',
+      token: () => inactiveToken,
+      status: 401,
+      message: 'User not found or inactive',
+    },
+  ];
+
+  const deniedWrites = [
+    ...unauthorized,
+    ...(['guest', 'user'] as const).map((role) => ({
+      reason: `с ролью ${role.toUpperCase()}`,
+      token: () => actors[role].token,
+      status: 403,
+      message: 'Admin access required',
+    })),
+  ];
+
+  const missingRelations = [
+    {
+      reason: 'неизвестного издателя',
+      fields: () => ({ publisherIds: [publisher.id, MISSING_ID] }),
+      field: 'publisherIds',
+      violation: `Издатели не найдены: ${MISSING_ID}`,
+    },
+    {
+      reason: 'неизвестного разработчика',
+      fields: () => ({ developerIds: [developer.id, MISSING_ID] }),
+      field: 'developerIds',
+      violation: `Разработчики не найдены: ${MISSING_ID}`,
+    },
+  ];
+
+  function expectDenied(
+    pending: request.Test,
+    { token, status, message }: (typeof deniedWrites)[number],
+  ) {
+    const bearer = token();
+    if (bearer !== null) pending.auth(bearer, { type: 'bearer' });
+    return pending.expect(status, { status, message, violations: {} });
+  }
+
+  function readGame(id: string, role: keyof Actors = 'guest') {
+    return request(api.server)
+      .get(`/games/${id}`)
+      .auth(actors[role].token, { type: 'bearer' });
+  }
+
+  async function listGames(
+    query: {
+      sortBy?: string;
+      sortOrder?: string;
+      limit?: number | string;
+    } = {},
+    role: keyof Actors = 'guest',
+  ) {
+    const response = await request(api.server)
+      .get('/games')
+      .auth(actors[role].token, { type: 'bearer' })
+      .query(query)
+      .expect(200);
+    return response.body as GameBody[];
+  }
+
+  function expectCatalog(games: GameBody[]) {
+    expect(games).toHaveLength(catalog.length);
+    expect(games).toEqual(expect.arrayContaining(catalog.map(gameBody)));
+  }
+
+  function deleteGame(id: string) {
+    return request(api.server)
+      .delete(`/games/${id}`)
+      .auth(actors.admin.token, { type: 'bearer' });
+  }
 
   beforeAll(async () => {
-    originalJwtSecret = process.env.JWT_SECRET;
-    process.env.JWT_SECRET = 'games-controller-e2e-secret';
+    api = await startApi();
+    actors = await createActors(api);
+    const inactive = await createActor(api, {
+      username: 'former_admin',
+      role: UserRole.ADMIN,
+    });
+    inactiveToken = inactive.token;
+    await api.db.getRepository(User).update(inactive.id, { isActive: false });
 
-    if (e2eDbConfig.database !== TEST_DB_NAME) {
-      throw new Error(
-        `E2E tests must run against test DB "${TEST_DB_NAME}". Current database is "${e2eDbConfig.database}".`,
-      );
-    }
+    [publisher, otherPublisher] = await api.db
+      .getRepository(Publisher)
+      .save([
+        { fullName: 'Hades Publishing', comment: 'Издатель игры' },
+        { fullName: 'Tunic Publishing' },
+      ]);
+    [developer, otherDeveloper] = await api.db
+      .getRepository(Developer)
+      .save([{ fullName: 'Supergiant Games' }, { fullName: 'Tunic Team' }]);
 
-    const moduleFixture = await Test.createTestingModule({
-      imports: [GamesControllerTestModule],
-    }).compile();
-
-    app = moduleFixture.createNestApplication();
-    app.useGlobalPipes(new ApplicationValidationPipe());
-    app.useGlobalFilters(new ApiExceptionFilter());
-    await app.init();
-
-    const usersRepository = app.get(DataSource).getRepository(User);
-    const jwtService = app.get(JwtService);
-    const [admin, user] = await usersRepository.save([
-      usersRepository.create({
-        name: 'Admin',
-        username: 'games_admin',
-        email: 'games_admin@test.dev',
-        passwordHash: 'hash',
-        role: UserRole.ADMIN,
-        isActive: true,
-      }),
-      usersRepository.create({
-        name: 'User',
-        username: 'games_user',
-        email: 'games_user@test.dev',
-        passwordHash: 'hash',
-        role: UserRole.USER,
-        isActive: true,
-      }),
-    ]);
-    adminToken = jwtService.generateToken(admin);
-    userToken = jwtService.generateToken(user);
+    const now = new Date();
+    const games = api.db.getRepository(Game);
+    const relations = { publishers: [publisher], developers: [developer] };
+    catalog = await games.save(
+      games.create([
+        {
+          title: 'Braid',
+          completionDate: new Date('2008-08-06'),
+          rating: null,
+          playTimeHours: 15,
+          publishers: [],
+          developers: [],
+        },
+        {
+          title: 'Hades',
+          completionDate: new Date(now.getFullYear(), now.getMonth(), 1),
+          rating: 95,
+          playTimeHours: 14.5,
+          comment: 'Первый побег',
+          ...relations,
+        },
+        {
+          title: 'Tunic',
+          completionDate: new Date(now.getFullYear(), now.getMonth(), 0),
+          rating: 0,
+          playTimeHours: 10,
+          publishers: [otherPublisher],
+          developers: [otherDeveloper],
+        },
+        {
+          title: 'Portal',
+          completionDate: new Date('2020-05-01'),
+          rating: 75,
+          playTimeHours: 31.5,
+          comment: 'Первое прохождение',
+          ...relations,
+        },
+        {
+          title: 'Journey',
+          completionDate: new Date('2012-03-13'),
+          rating: 80,
+          playTimeHours: 2.5,
+          ...relations,
+        },
+        {
+          title: 'Limbo',
+          completionDate: new Date('2010-07-21'),
+          rating: null,
+          playTimeHours: 5,
+          ...relations,
+        },
+      ]),
+    );
+    [toDelete, hades, unchanged, toEdit, toReplace, toClear] = catalog;
   });
 
   afterAll(async () => {
-    process.env.JWT_SECRET = originalJwtSecret;
-    await app?.close();
+    await api?.close();
   });
 
-  const post = (body: Record<string, unknown>, token?: string) => {
-    const pending = request(app.getHttpServer()).post('/games');
+  describe('GET /games', () => {
+    it.each(unauthorized)('отказывает в чтении каталога $reason', (scenario) =>
+      expectDenied(request(api.server).get('/games'), scenario),
+    );
 
-    return (
-      token ? pending.set('Authorization', `Bearer ${token}`) : pending
-    ).send(body);
-  };
+    it.each(readers)(
+      'возвращает для %s все игры с издателями и разработчиками',
+      async (role) => {
+        expectCatalog(await listGames({}, role));
+      },
+    );
 
-  describe('POST /games', () => {
-    it('returns a field violation for a blank title', async () => {
-      const response = await post({ title: '   ' }, adminToken).expect(422);
-
-      expect(response.body).toEqual({
-        status: 422,
-        message: 'Произошла ошибка при создании игры',
-        violations: { title: 'Название обязательно' },
-      });
+    it.each([
+      {
+        order: 'по умолчанию от новых прохождений к старым',
+        query: {},
+        titles: ['Hades', 'Tunic', 'Portal', 'Journey', 'Limbo', 'Braid'],
+      },
+      {
+        order: 'по названию по возрастанию',
+        query: { sortBy: 'title', sortOrder: 'ASC' },
+        titles: ['Braid', 'Hades', 'Journey', 'Limbo', 'Portal', 'Tunic'],
+      },
+      {
+        order: 'по дате прохождения по возрастанию',
+        query: { sortBy: 'completionDate', sortOrder: 'ASC' },
+        titles: ['Braid', 'Limbo', 'Journey', 'Portal', 'Tunic', 'Hades'],
+      },
+      {
+        order: 'по возрастанию оценки начиная с нуля',
+        query: { sortBy: 'rating', limit: 4 },
+        titles: ['Tunic', 'Portal', 'Journey', 'Hades'],
+      },
+      {
+        order: 'по убыванию времени игры',
+        query: { sortBy: 'playTimeHours', sortOrder: 'DESC' },
+        titles: ['Portal', 'Braid', 'Hades', 'Tunic', 'Limbo', 'Journey'],
+      },
+    ])('сортирует игры $order', async ({ query, titles }) => {
+      const games = await listGames(query);
+      expect(games.map((game) => game.title)).toEqual(titles);
     });
 
-    it('returns a field violation for missing publisherIds', async () => {
-      const response = await post(
-        { title: 'Relation check', publisherIds: [MISSING_ID] },
-        adminToken,
-      ).expect(422);
-
-      expect(response.body).toEqual({
-        status: 422,
-        message: 'Произошла ошибка при создании игры',
-        violations: { publisherIds: `Издатели не найдены: ${MISSING_ID}` },
+    it('при limit=1 возвращает только первую игру после сортировки', async () => {
+      const games = await listGames({
+        sortBy: 'title',
+        sortOrder: 'DESC',
+        limit: 1,
       });
+      expect(games.map((game) => game.title)).toEqual(['Tunic']);
     });
 
-    it('returns a field violation for missing developerIds', async () => {
-      const response = await post(
-        { title: 'Relation check', developerIds: [MISSING_ID] },
-        adminToken,
-      ).expect(422);
+    it.each(['0', '-1', 'abc'])(
+      'игнорирует недопустимый limit=%s',
+      async (limit) => {
+        expectCatalog(await listGames({ limit }));
+      },
+    );
 
-      expect(response.body).toEqual({
-        status: 422,
-        message: 'Произошла ошибка при создании игры',
-        violations: { developerIds: `Разработчики не найдены: ${MISSING_ID}` },
-      });
-    });
-
-    it('returns empty violations without a token', async () => {
-      const response = await post({ title: 'Valid' }).expect(401);
-
-      expect(response.body).toEqual({
-        status: 401,
-        message: 'Authorization token required',
-        violations: {},
-      });
-    });
-
-    it('returns empty violations for a non-admin', async () => {
-      const response = await post({ title: 'Valid' }, userToken).expect(403);
-
-      expect(response.body).toEqual({
-        status: 403,
-        message: 'Admin access required',
-        violations: {},
-      });
+    it('возвращает весь каталог при неизвестном поле сортировки', async () => {
+      expectCatalog(await listGames({ sortBy: 'unknown' }));
     });
   });
 
-  describe('PUT /games/:id', () => {
-    it('returns a field violation for a blank title', async () => {
-      const created = await post({ title: 'Before update' }, adminToken).expect(
-        201,
-      );
+  describe('GET /games/stats', () => {
+    it.each(unauthorized)(
+      'отказывает в чтении статистики $reason',
+      (scenario) =>
+        expectDenied(request(api.server).get('/games/stats'), scenario),
+    );
 
-      const response = await request(app.getHttpServer())
-        .put(`/games/${(created.body as { id: string }).id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ title: '   ' })
-        .expect(422);
-
-      expect(response.body).toEqual({
-        status: 422,
-        message: 'Произошла ошибка при обновлении игры',
-        violations: { title: 'Название не может быть пустым' },
-      });
-    });
+    it.each(readers)(
+      'возвращает для %s статистику прохождений с учётом нулевой оценки',
+      async (role) => {
+        await request(api.server)
+          .get('/games/stats')
+          .auth(actors[role].token, { type: 'bearer' })
+          .expect(200, { total: 6, thisMonth: 1, avgRating: 62.5 });
+      },
+    );
   });
 
   describe('GET /games/:id', () => {
-    it('returns empty violations when the record is missing', async () => {
-      const response = await request(app.getHttpServer())
-        .get(`/games/${MISSING_ID}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(404);
+    it.each(unauthorized)('отказывает в чтении игры $reason', (scenario) =>
+      expectDenied(request(api.server).get(`/games/${hades.id}`), scenario),
+    );
 
-      expect(response.body).toEqual({
-        status: 404,
-        message: `Игра с ID ${MISSING_ID} не найдена`,
-        violations: {},
-      });
+    it.each(readers)(
+      'возвращает для %s карточку игры со связями',
+      async (role) => {
+        await readGame(hades.id, role).expect(200, gameBody(hades));
+      },
+    );
+
+    it.each(missingGames)('возвращает 404 для ID %s', async (id) => {
+      await readGame(id).expect(404, notFound(id));
     });
   });
 
-  describe('Токен из POST /auth/guest', () => {
-    let guestAccountToken: string;
+  describe('POST /games', () => {
+    async function createGame(pending: request.Test) {
+      const response = await pending
+        .auth(actors.admin.token, { type: 'bearer' })
+        .expect(201);
+      return response.body as CreatedGame;
+    }
 
-    beforeAll(async () => {
-      const queryRunner = app.get(DataSource).createQueryRunner();
-
-      try {
-        await new GuestAccount1793042069400().up(queryRunner);
-      } finally {
-        await queryRunner.release();
-      }
-
-      const response = await request(app.getHttpServer())
-        .post('/auth/guest')
-        .expect(200);
-      guestAccountToken = response.body.token;
+    it.each(deniedWrites)('не создаёт игру $reason', async (scenario) => {
+      await expectDenied(
+        request(api.server).post('/games').send({ title: 'Inside' }),
+        scenario,
+      );
+      expectCatalog(await listGames());
     });
 
-    it('GET /games возвращает 200, POST /games возвращает 403', async () => {
-      await request(app.getHttpServer())
-        .get('/games')
-        .set('Authorization', `Bearer ${guestAccountToken}`)
-        .expect(200);
-      await request(app.getHttpServer())
+    it('отказывает гостю до проверки обязательных полей', async () => {
+      await request(api.server)
         .post('/games')
-        .set('Authorization', `Bearer ${guestAccountToken}`)
+        .auth(actors.guest.token, { type: 'bearer' })
         .send({})
-        .expect(403);
+        .expect(403, {
+          status: 403,
+          message: 'Admin access required',
+          violations: {},
+        });
     });
+
+    it('сохраняет введённые администратором данные игры и обе связи', async () => {
+      const fields = {
+        title: 'Transistor',
+        completionDate: '2021-08-07',
+        rating: 85,
+        playTimeHours: 12.5,
+        comment: 'Пройдено на ПК',
+      };
+      const created = await createGame(
+        request(api.server)
+          .post('/games')
+          .send({
+            ...fields,
+            publisherIds: [publisher.id],
+            developerIds: [developer.id],
+          }),
+      );
+      try {
+        expect(created.id).toMatch(uuid);
+        expect(created.createdAt).toMatch(timestamp);
+        expect(created.updatedAt).toMatch(timestamp);
+        const saved = {
+          ...fields,
+          id: created.id,
+          cover: null,
+          publishers: [companyBody(publisher)],
+          developers: [companyBody(developer)],
+          createdAt: created.createdAt,
+          updatedAt: created.updatedAt,
+        };
+        expect(created).toEqual({
+          ...saved,
+          completionDate: '2021-08-07T00:00:00.000Z',
+        });
+        await readGame(created.id).expect(200, saved);
+      } finally {
+        await deleteGame(created.id).expect(200);
+      }
+    });
+
+    it('при создании только с названием подставляет дату прохождения и пустые списки связей', async () => {
+      const started = Date.now();
+      const created = await createGame(
+        request(api.server).post('/games').send({ title: 'Bastion' }),
+      );
+      try {
+        expect(created.completionDate).toMatch(timestamp);
+        expect(Date.parse(created.completionDate)).toBeGreaterThanOrEqual(
+          started,
+        );
+        expect(Date.parse(created.completionDate)).toBeLessThanOrEqual(
+          Date.now(),
+        );
+        await readGame(created.id).expect(200, {
+          id: created.id,
+          title: 'Bastion',
+          completionDate: created.completionDate.slice(0, 10),
+          rating: null,
+          playTimeHours: null,
+          comment: null,
+          cover: null,
+          publishers: [],
+          developers: [],
+          createdAt: created.createdAt,
+          updatedAt: created.updatedAt,
+        });
+      } finally {
+        await deleteGame(created.id).expect(200);
+      }
+    });
+
+    it('публикует переданную администратором обложку по адресу из карточки игры', async () => {
+      const created = await createGame(
+        request(api.server)
+          .post('/games')
+          .field('title', 'Pyre')
+          .field('publisherIds', publisher.id)
+          .field('developerIds', developer.id)
+          .attach('cover', PNG_IMAGE, 'games-e2e.png'),
+      );
+      try {
+        expect(created.cover).toMatch(/^\/uploads\/games\/\d+-games-e2e\.png$/);
+        await readGame(created.id).expect(200, {
+          id: created.id,
+          title: 'Pyre',
+          cover: created.cover,
+          completionDate: created.completionDate.slice(0, 10),
+          rating: null,
+          playTimeHours: null,
+          comment: null,
+          publishers: [companyBody(publisher)],
+          developers: [companyBody(developer)],
+          createdAt: created.createdAt,
+          updatedAt: created.updatedAt,
+        });
+        const image = await request(api.server)
+          .get(created.cover as string)
+          .expect(200)
+          .expect('Content-Type', 'image/png');
+        expect(image.body).toEqual(PNG_IMAGE);
+      } finally {
+        await deleteGame(created.id).expect(200);
+      }
+    });
+
+    it.each([
+      ...invalidFields,
+      {
+        reason: 'отсутствие названия',
+        fields: { title: undefined },
+        error: invalid('title', 'title must be a string'),
+      },
+      {
+        reason: 'название из пробелов',
+        fields: { title: '   ' },
+        error: invalid(
+          'title',
+          'Название обязательно',
+          'Произошла ошибка при создании игры',
+        ),
+      },
+    ])('отклоняет $reason', async ({ fields, error }) => {
+      await request(api.server)
+        .post('/games')
+        .auth(actors.admin.token, { type: 'bearer' })
+        .send({ title: 'Inside', ...fields })
+        .expect(422, error);
+      expectCatalog(await listGames());
+    });
+
+    it.each(missingRelations)(
+      'не создаёт игру со ссылкой на $reason',
+      async ({ fields, field, violation }) => {
+        await request(api.server)
+          .post('/games')
+          .auth(actors.admin.token, { type: 'bearer' })
+          .send({ title: 'Inside', ...fields() })
+          .expect(
+            422,
+            invalid(field, violation, 'Произошла ошибка при создании игры'),
+          );
+        expectCatalog(await listGames());
+      },
+    );
   });
-});
 
-/**
- * E2E тесты модуля games.
- * Публичных эндпоинтов нет: все GET защищены как минимум ролью GUEST.
- */
-
-@Module({
-  imports: [
-    TypeOrmModule.forRoot(e2eDbConfig),
-    TypeOrmModule.forFeature([Book, Author]),
-    AuthModule,
-    UsersModule,
-    GamesModule,
-  ],
-  providers: [AuthMiddleware, AdminMiddleware],
-})
-class GamesE2ETestModule implements NestModule {
-  configure(consumer: MiddlewareConsumer): void {
-    consumer
-      .apply(AuthMiddleware)
-      .forRoutes(
-        { path: 'games', method: RequestMethod.GET },
-        { path: 'games/(.*)', method: RequestMethod.GET },
-      );
-    consumer
-      .apply(AuthMiddleware, AdminMiddleware)
-      .forRoutes(
-        { path: 'games', method: RequestMethod.POST },
-        { path: 'games/:id', method: RequestMethod.PUT },
-        { path: 'games/:id', method: RequestMethod.DELETE },
-      );
-  }
-}
-
-describe('Games Module E2E Tests', () => {
-  let app: INestApplication;
-  let usersRepository: Repository<User>;
-  let gamesRepository: Repository<Game>;
-  let jwtService: JwtService;
-
-  let adminToken: string;
-  let userToken: string;
-  let guestToken: string;
-  let testGame: Game;
-
-  beforeAll(async () => {
-    process.env.JWT_SECRET = 'test-secret-games-e2e';
-    jest.setTimeout(20000);
-
-    if (e2eDbConfig.database !== TEST_DB_NAME) {
-      throw new Error(
-        `E2E tests must run against test DB "${TEST_DB_NAME}". Current database is "${e2eDbConfig.database}".`,
-      );
+  describe('PUT /games/:id', () => {
+    function update(game: Game, fields: object) {
+      return request(api.server)
+        .put(`/games/${game.id}`)
+        .auth(actors.admin.token, { type: 'bearer' })
+        .send(fields);
     }
 
-    const moduleFixture: TestingModule = await Test.createTestingModule({
-      imports: [GamesE2ETestModule],
-    }).compile();
-
-    app = moduleFixture.createNestApplication();
-    app.useGlobalPipes(
-      new ValidationPipe({
-        errorHttpStatusCode: 422,
-        transform: true,
-        whitelist: true,
-        forbidNonWhitelisted: false,
-      }),
-    );
-    await app.init();
-
-    const dataSource = moduleFixture.get(DataSource);
-    const [{ current_database: actualDb }] = await dataSource.query(
-      'SELECT current_database() AS current_database',
-    );
-    if (actualDb !== TEST_DB_NAME) {
-      await app.close();
-      throw new Error(
-        `Connected to database "${actualDb}" instead of test DB "${TEST_DB_NAME}". Aborting.`,
-      );
+    async function expectUpdated(
+      game: Game,
+      fields: object,
+      changes: Partial<GameBody>,
+    ) {
+      try {
+        const response = await update(game, fields).expect(200);
+        const updated = response.body as GameBody;
+        expect(updated).toMatchObject({ id: game.id, ...changes });
+        expect(updated.updatedAt).toMatch(timestamp);
+        await readGame(game.id).expect(200, {
+          ...gameBody(game),
+          ...changes,
+          updatedAt: updated.updatedAt,
+        });
+      } finally {
+        await api.db.getRepository(Game).save(game);
+      }
     }
 
-    usersRepository = moduleFixture.get(getRepositoryToken(User));
-    gamesRepository = moduleFixture.get(getRepositoryToken(Game));
-    jwtService = moduleFixture.get(JwtService);
-
-    const [adminUser, plainUser, guestUser] = [
-      usersRepository.create({
-        id: '550e8400-e29b-41d4-a716-446655440001',
-        username: 'admin',
-        email: 'admin@example.com',
-        name: 'Admin',
-        passwordHash: '$2b$10$hash',
-        role: UserRole.ADMIN,
-        isActive: true,
-      }),
-      usersRepository.create({
-        id: '550e8400-e29b-41d4-a716-446655440002',
-        username: 'user',
-        email: 'user@example.com',
-        name: 'User',
-        passwordHash: '$2b$10$hash',
-        role: UserRole.USER,
-        isActive: true,
-      }),
-      usersRepository.create({
-        id: '550e8400-e29b-41d4-a716-446655440003',
-        username: 'guest',
-        email: 'guest@example.com',
-        name: 'Guest',
-        passwordHash: '$2b$10$hash',
-        role: UserRole.GUEST,
-        isActive: true,
-      }),
-    ];
-    await usersRepository.save([adminUser, plainUser, guestUser]);
-
-    adminToken = jwtService.generateToken(adminUser);
-    userToken = jwtService.generateToken(plainUser);
-    guestToken = jwtService.generateToken(guestUser);
-
-    testGame = gamesRepository.create({
-      id: '770e8400-e29b-41d4-a716-446655440001',
-      title: 'The Witcher 3',
-      rating: 95,
-      playTimeHours: 100,
-      comment: 'Отличная RPG',
-      cover: null,
-    });
-    await gamesRepository.save(testGame);
-  });
-
-  afterAll(async () => {
-    if (app) await app.close();
-  });
-
-  describe('Доступ по ролям: GET (только для авторизованных)', () => {
-    it('GET /games без токена возвращает 401', () => {
-      return request(app.getHttpServer()).get('/games').expect(401);
+    it.each(deniedWrites)('не изменяет игру $reason', async (scenario) => {
+      await expectDenied(
+        request(api.server)
+          .put(`/games/${unchanged.id}`)
+          .send({ title: 'Новое название' }),
+        scenario,
+      );
+      await readGame(unchanged.id).expect(200, gameBody(unchanged));
     });
 
-    it('GET /games/stats без токена возвращает 401', () => {
-      return request(app.getHttpServer()).get('/games/stats').expect(401);
+    it('сохраняет частичное обновление администратора с нулевой оценкой и удалением комментария', async () => {
+      const changes = { title: 'Portal 2', rating: 0, comment: null };
+      await expectUpdated(toEdit, changes, changes);
     });
 
-    it('GET /games/:id без токена возвращает 401', () => {
-      return request(app.getHttpServer())
-        .get(`/games/${testGame.id}`)
-        .expect(401);
+    it('заменяет издателя и разработчика по запросу администратора', async () => {
+      await expectUpdated(
+        toReplace,
+        {
+          publisherIds: [otherPublisher.id],
+          developerIds: [otherDeveloper.id],
+        },
+        {
+          publishers: [companyBody(otherPublisher)],
+          developers: [companyBody(otherDeveloper)],
+        },
+      );
     });
 
-    it('GET /games с токеном GUEST возвращает 200 и массив', () => {
-      return request(app.getHttpServer())
-        .get('/games')
-        .set('Authorization', `Bearer ${guestToken}`)
-        .expect(200)
-        .expect((res) => expect(Array.isArray(res.body)).toBe(true));
+    it('снимает связи при передаче пустых массивов', async () => {
+      await expectUpdated(
+        toClear,
+        { publisherIds: [], developerIds: [] },
+        { publishers: [], developers: [] },
+      );
     });
 
-    it('GET /games/stats с токеном GUEST возвращает 200', () => {
-      return request(app.getHttpServer())
-        .get('/games/stats')
-        .set('Authorization', `Bearer ${guestToken}`)
-        .expect(200)
-        .expect((res) => {
-          expect(res.body).toHaveProperty('total');
-          expect(res.body).toHaveProperty('thisMonth');
-          expect(res.body).toHaveProperty('avgRating');
-        });
+    it.each([
+      ...invalidFields,
+      {
+        reason: 'число в поле комментария',
+        fields: { comment: 123 },
+        error: invalid('comment', 'comment must be a string'),
+      },
+      {
+        reason: 'название из пробелов',
+        fields: { title: '   ' },
+        error: invalid(
+          'title',
+          'Название не может быть пустым',
+          'Произошла ошибка при обновлении игры',
+        ),
+      },
+    ])('отклоняет $reason', async ({ fields, error }) => {
+      await update(unchanged, { rating: 1, ...fields }).expect(422, error);
+      await readGame(unchanged.id).expect(200, gameBody(unchanged));
     });
 
-    it('GET /games/:id с токеном GUEST возвращает 200', () => {
-      return request(app.getHttpServer())
-        .get(`/games/${testGame.id}`)
-        .set('Authorization', `Bearer ${guestToken}`)
-        .expect(200)
-        .expect((res) => {
-          expect(res.body.id).toBe(testGame.id);
-          expect(res.body.title).toBe(testGame.title);
-        });
-    });
+    it.each(missingRelations)(
+      'сохраняет прежние данные при ссылке на $reason',
+      async ({ fields, field, violation }) => {
+        await update(unchanged, {
+          title: 'Новое название',
+          publisherIds: [],
+          ...fields(),
+        }).expect(
+          422,
+          invalid(field, violation, 'Произошла ошибка при обновлении игры'),
+        );
+        await readGame(unchanged.id).expect(200, gameBody(unchanged));
+      },
+    );
 
-    it('GET /games с USER и ADMIN возвращает 200', async () => {
-      await request(app.getHttpServer())
-        .get('/games')
-        .set('Authorization', `Bearer ${userToken}`)
-        .expect(200);
-      await request(app.getHttpServer())
-        .get('/games')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(200);
+    it.each(missingGames)('возвращает 404 для ID %s', async (id) => {
+      await request(api.server)
+        .put(`/games/${id}`)
+        .auth(actors.admin.token, { type: 'bearer' })
+        .send({ title: 'Новое название' })
+        .expect(404, notFound(id));
     });
   });
 
-  describe('Доступ по ролям: POST /games', () => {
-    it('POST без токена возвращает 401', () => {
-      return request(app.getHttpServer())
-        .post('/games')
-        .send({ title: 'Игра' })
-        .expect(401);
+  describe('DELETE /games/:id', () => {
+    it.each(deniedWrites)(
+      'оставляет игру в каталоге $reason',
+      async (scenario) => {
+        await expectDenied(
+          request(api.server).delete(`/games/${unchanged.id}`),
+          scenario,
+        );
+        await readGame(unchanged.id).expect(200, gameBody(unchanged));
+      },
+    );
+
+    it('удаляет игру по запросу администратора и возвращает пустое тело', async () => {
+      try {
+        await deleteGame(toDelete.id).expect(200, '');
+        await readGame(toDelete.id).expect(404, notFound(toDelete.id));
+      } finally {
+        await api.db.getRepository(Game).save(toDelete);
+      }
     });
 
-    it('POST с USER/GUEST возвращает 403', async () => {
-      await request(app.getHttpServer())
-        .post('/games')
-        .set('Authorization', `Bearer ${userToken}`)
-        .send({ title: 'Игра' })
-        .expect(403);
-      await request(app.getHttpServer())
-        .post('/games')
-        .set('Authorization', `Bearer ${guestToken}`)
-        .send({ title: 'Игра' })
-        .expect(403);
-    });
-
-    it('POST с ADMIN возвращает 201', () => {
-      return request(app.getHttpServer())
-        .post('/games')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({
-          title: 'Cyberpunk 2077',
-          rating: 85,
-          playTimeHours: 50,
-        })
-        .expect(201)
-        .expect((res) => {
-          expect(res.body.id).toBeDefined();
-          expect(res.body.title).toBe('Cyberpunk 2077');
-        });
-    });
-  });
-
-  describe('Доступ по ролям: PUT и DELETE', () => {
-    it('PUT без токена возвращает 401', () => {
-      return request(app.getHttpServer())
-        .put(`/games/${testGame.id}`)
-        .send({ title: 'Обновлено' })
-        .expect(401);
-    });
-
-    it('PUT с USER/GUEST возвращает 403', async () => {
-      await request(app.getHttpServer())
-        .put(`/games/${testGame.id}`)
-        .set('Authorization', `Bearer ${userToken}`)
-        .send({ title: 'Обновлено' })
-        .expect(403);
-      await request(app.getHttpServer())
-        .put(`/games/${testGame.id}`)
-        .set('Authorization', `Bearer ${guestToken}`)
-        .send({ title: 'Обновлено' })
-        .expect(403);
-    });
-
-    it('PUT с ADMIN возвращает 200', async () => {
-      await request(app.getHttpServer())
-        .put(`/games/${testGame.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ title: 'The Witcher 3 (обновлено)' })
-        .expect(200);
-      await gamesRepository.update(testGame.id, { title: testGame.title });
-    });
-
-    let gameToDelete: Game;
-    beforeAll(async () => {
-      gameToDelete = gamesRepository.create({ title: 'На удаление' });
-      await gamesRepository.save(gameToDelete);
-    });
-
-    it('DELETE без токена возвращает 401', () => {
-      return request(app.getHttpServer())
-        .delete(`/games/${gameToDelete.id}`)
-        .expect(401);
-    });
-
-    it('DELETE с USER/GUEST возвращает 403', async () => {
-      await request(app.getHttpServer())
-        .delete(`/games/${gameToDelete.id}`)
-        .set('Authorization', `Bearer ${userToken}`)
-        .expect(403);
-      await request(app.getHttpServer())
-        .delete(`/games/${gameToDelete.id}`)
-        .set('Authorization', `Bearer ${guestToken}`)
-        .expect(403);
-    });
-
-    it('DELETE с ADMIN возвращает 200', async () => {
-      await request(app.getHttpServer())
-        .delete(`/games/${gameToDelete.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(200);
-      const found = await gamesRepository.findOne({
-        where: { id: gameToDelete.id },
-      });
-      expect(found).toBeNull();
-    });
-  });
-
-  describe('Крайние сценарии: создание', () => {
-    it('POST с пустым title возвращает 422', () => {
-      return request(app.getHttpServer())
-        .post('/games')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ title: '   ' })
-        .expect(422)
-        .expect((res) => {
-          expect(res.body.violations).toEqual({
-            title: 'Название обязательно',
-          });
-        });
-    });
-  });
-
-  describe('Крайние сценарии: получение', () => {
-    it('GET /games/:id с несуществующим UUID возвращает 404', () => {
-      return request(app.getHttpServer())
-        .get('/games/550e8400-e29b-41d4-a716-446655440099')
-        .set('Authorization', `Bearer ${guestToken}`)
-        .expect(404);
-    });
-
-    it('GET /games/:id с невалидным UUID возвращает 404 или 400', async () => {
-      const res = await request(app.getHttpServer())
-        .get('/games/not-a-uuid')
-        .set('Authorization', `Bearer ${guestToken}`);
-      expect([400, 404]).toContain(res.status);
-    });
-  });
-
-  describe('Крайние сценарии: обновление и удаление', () => {
-    it('PUT с пустым title возвращает 422', () => {
-      return request(app.getHttpServer())
-        .put(`/games/${testGame.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ title: '   ' })
-        .expect(422);
-    });
-
-    it('PUT с несуществующим id возвращает 404', () => {
-      return request(app.getHttpServer())
-        .put('/games/550e8400-e29b-41d4-a716-446655440099')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ title: 'Название' })
-        .expect(404);
-    });
-
-    it('DELETE с несуществующим id возвращает 404', () => {
-      return request(app.getHttpServer())
-        .delete('/games/550e8400-e29b-41d4-a716-446655440099')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(404);
-    });
-  });
-
-  describe('Крайние сценарии: список и фильтры', () => {
-    it('GET /games?sortBy=title&sortOrder=ASC возвращает 200', () => {
-      return request(app.getHttpServer())
-        .get('/games?sortBy=title&sortOrder=ASC')
-        .set('Authorization', `Bearer ${guestToken}`)
-        .expect(200)
-        .expect((res) => expect(Array.isArray(res.body)).toBe(true));
-    });
-
-    it('GET /games?limit=1 возвращает не более 1', () => {
-      return request(app.getHttpServer())
-        .get('/games?limit=1')
-        .set('Authorization', `Bearer ${guestToken}`)
-        .expect(200)
-        .expect((res) => {
-          expect(Array.isArray(res.body)).toBe(true);
-          expect(res.body.length).toBeLessThanOrEqual(1);
-        });
-    });
-  });
-
-  describe('Невалидный токен', () => {
-    it('GET /games с невалидным токеном возвращает 401', () => {
-      return request(app.getHttpServer())
-        .get('/games')
-        .set('Authorization', 'Bearer invalid-token')
-        .expect(401);
-    });
-
-    it('POST /games с невалидным токеном возвращает 401', () => {
-      return request(app.getHttpServer())
-        .post('/games')
-        .set('Authorization', 'Bearer invalid-token')
-        .send({ title: 'Игра' })
-        .expect(401);
+    it.each(missingGames)('возвращает 404 для ID %s', async (id) => {
+      await deleteGame(id).expect(404, notFound(id));
     });
   });
 });

@@ -1,630 +1,666 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment */
-/* eslint-disable @typescript-eslint/no-unsafe-argument */
-/* eslint-disable @typescript-eslint/no-unsafe-member-access */
-import {
-  INestApplication,
-  MiddlewareConsumer,
-  Module,
-  NestModule,
-  RequestMethod,
-  ValidationPipe,
-} from '@nestjs/common';
-import { Test, TestingModule } from '@nestjs/testing';
-import { TypeOrmModule, getRepositoryToken } from '@nestjs/typeorm';
+import { randomUUID } from 'node:crypto';
 import request from 'supertest';
-import { App } from 'supertest/types';
-import { DataSource, Repository } from 'typeorm';
-import { AdminMiddleware } from '../../src/auth/admin.middleware';
-import { ApiExceptionFilter } from '../../src/auth/api-exception.filter';
-import { AuthMiddleware } from '../../src/auth/auth.middleware';
-import { AuthModule } from '../../src/auth/auth.module';
-import { JwtService } from '../../src/auth/jwt.service';
-import { AuthorsModule } from '../../src/authors/authors.module';
-import { BooksModule } from '../../src/books/books.module';
-import { ApplicationValidationPipe } from '../../src/common/application-validation.pipe';
-import { DevelopersModule } from '../../src/developers/developers.module';
-import { DirectorsModule } from '../../src/directors/directors.module';
-import { GamesModule } from '../../src/games/games.module';
-import { MoviesModule } from '../../src/movies/movies.module';
-import { PublishersModule } from '../../src/publishers/publishers.module';
-import { SeriesModule } from '../../src/series/series.module';
-import { UserListsModule } from '../../src/user-lists/user-lists.module';
-import { User, UserRole } from '../../src/users/entities/user.entity';
-import { UsersModule } from '../../src/users/users.module';
 import { Director } from '../../src/directors/entities/director.entity';
-import { Book } from '../../src/books/entities/book.entity';
-import { Author } from '../../src/authors/entities/author.entity';
-import { GuestAccount1793042069400 } from '../../src/database/migrations/1793042069400-GuestAccount';
+import { Movie } from '../../src/movies/entities/movie.entity';
+import {
+  type Actors,
+  createActors,
+  expiredToken,
+  MISSING_ID,
+  PNG_IMAGE,
+  startApi,
+  type TestApi,
+} from '../support/api';
 
-const TEST_DB_NAME = 'watched_test';
+interface DirectorBody {
+  id: string;
+  fullName: string;
+  comment: string | null;
+  photo: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
 
-const e2eDbConfig = {
-  type: 'postgres' as const,
-  host: process.env.DB_HOST || '127.0.0.1',
-  port: +(process.env.DB_PORT || 33021),
-  username: process.env.DB_USER || 'watched',
-  password: process.env.DB_PASSWORD || 'watched',
-  database: process.env.DB_NAME_TEST || TEST_DB_NAME,
-  dropSchema: true,
-  synchronize: true,
-  autoLoadEntities: true,
-};
+const uuid: unknown = expect.stringMatching(
+  /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i,
+);
+const timestamp: unknown = expect.stringMatching(
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
+);
 
-const MISSING_ID = '00000000-0000-4000-8000-000000000404';
+function director(
+  fullName: string,
+  year = 2020,
+  comment: string | null = null,
+): DirectorBody {
+  const date = `${year}-01-01T00:00:00.000Z`;
+  return {
+    id: randomUUID(),
+    fullName,
+    comment,
+    photo: null,
+    createdAt: date,
+    updatedAt: date,
+  };
+}
 
-@Module({
-  imports: [
-    TypeOrmModule.forRoot(e2eDbConfig),
-    AuthModule,
-    UsersModule,
-    AuthorsModule,
-    BooksModule,
-    DevelopersModule,
-    DirectorsModule,
-    GamesModule,
-    MoviesModule,
-    PublishersModule,
-    SeriesModule,
-    UserListsModule,
-  ],
-  providers: [AuthMiddleware, AdminMiddleware],
-})
-class DirectorsControllerTestModule implements NestModule {
-  configure(consumer: MiddlewareConsumer): void {
-    consumer
-      .apply(AuthMiddleware)
-      .forRoutes(
-        { path: 'directors', method: RequestMethod.GET },
-        { path: 'directors/(.*)', method: RequestMethod.GET },
-      );
-    consumer
-      .apply(AuthMiddleware, AdminMiddleware)
-      .forRoutes(
-        { path: 'directors', method: RequestMethod.POST },
-        { path: 'directors/:id', method: RequestMethod.PUT },
-      );
-  }
+function notFound(id: string) {
+  return {
+    status: 404,
+    message: `Режиссёр с ID ${id} не найден`,
+    violations: {},
+  };
+}
+
+function validation(field: string, message: string) {
+  return { status: 422, message, violations: { [field]: message } };
 }
 
 describe('DirectorsController (e2e)', () => {
-  let app: INestApplication<App>;
-  let adminToken: string;
-  let userToken: string;
-  let originalJwtSecret: string | undefined;
+  let api: TestApi;
+  let actors: Actors;
 
-  beforeAll(async () => {
-    originalJwtSecret = process.env.JWT_SECRET;
-    process.env.JWT_SECRET = 'directors-controller-e2e-secret';
-
-    if (e2eDbConfig.database !== TEST_DB_NAME) {
-      throw new Error(
-        `E2E tests must run against test DB "${TEST_DB_NAME}". Current database is "${e2eDbConfig.database}".`,
-      );
-    }
-
-    const moduleFixture = await Test.createTestingModule({
-      imports: [DirectorsControllerTestModule],
-    }).compile();
-
-    app = moduleFixture.createNestApplication();
-    app.useGlobalPipes(new ApplicationValidationPipe());
-    app.useGlobalFilters(new ApiExceptionFilter());
-    await app.init();
-
-    const usersRepository = app.get(DataSource).getRepository(User);
-    const jwtService = app.get(JwtService);
-    const [admin, user] = await usersRepository.save([
-      usersRepository.create({
-        name: 'Admin',
-        username: 'directors_admin',
-        email: 'directors_admin@test.dev',
-        passwordHash: 'hash',
-        role: UserRole.ADMIN,
-        isActive: true,
-      }),
-      usersRepository.create({
-        name: 'User',
-        username: 'directors_user',
-        email: 'directors_user@test.dev',
-        passwordHash: 'hash',
-        role: UserRole.USER,
-        isActive: true,
-      }),
-    ]);
-    adminToken = jwtService.generateToken(admin);
-    userToken = jwtService.generateToken(user);
-  });
-
-  afterAll(async () => {
-    process.env.JWT_SECRET = originalJwtSecret;
-    await app?.close();
-  });
-
-  const post = (body: Record<string, unknown>, token?: string) => {
-    const pending = request(app.getHttpServer()).post('/directors');
-
-    return (
-      token ? pending.set('Authorization', `Bearer ${token}`) : pending
-    ).send(body);
-  };
-
-  describe('POST /directors', () => {
-    it('returns a field violation for a blank fullName', async () => {
-      const response = await post({ fullName: '   ' }, adminToken).expect(422);
-
-      expect(response.body).toEqual({
-        status: 422,
-        message: 'Произошла ошибка при создании режиссёра',
-        violations: { fullName: 'ФИО обязательно' },
-      });
-    });
-
-    it('returns empty violations without a token', async () => {
-      const response = await post({ fullName: 'Valid' }).expect(401);
-
-      expect(response.body).toEqual({
+  const readers = ['guest', 'user', 'admin'] as const;
+  const rejectedSessions = [
+    {
+      reason: 'без токена',
+      authorize: (test: request.Test) => test,
+      error: {
         status: 401,
         message: 'Authorization token required',
         violations: {},
-      });
+      },
+    },
+    {
+      reason: 'с невалидным токеном',
+      authorize: (test: request.Test) =>
+        test.auth('invalid-token', { type: 'bearer' }),
+      error: { status: 401, message: 'Invalid token', violations: {} },
+    },
+    {
+      reason: 'с просроченным токеном',
+      authorize: (test: request.Test) =>
+        test.auth(expiredToken(actors.admin), { type: 'bearer' }),
+      error: { status: 401, message: 'Token expired', violations: {} },
+    },
+  ];
+  const forbidden = {
+    status: 403,
+    message: 'Admin access required',
+    violations: {},
+  };
+  const rejectedWrites = [
+    ...rejectedSessions,
+    ...(['guest', 'user'] as const).map((role) => ({
+      reason: `для роли ${role}`,
+      authorize: (test: request.Test) =>
+        test.auth(actors[role].token, { type: 'bearer' }),
+      error: forbidden,
+    })),
+  ].map((row, index) => ({
+    ...row,
+    forUpdate: director(`Forbidden update ${index}`),
+    forDelete: director(`Forbidden delete ${index}`),
+  }));
+  const missingIds = [MISSING_ID, 'not-a-uuid'];
+
+  const agnes = director('Agnes Varda', 2019);
+  const joel = director('Joel Coen', 2022, 'Братья Коэн');
+  const ethan = director('Ethan Coen', 2018);
+  const wong = director('Wong Kar-wai', 2021);
+  const removable = director('George Lucas');
+  const linked = director('Greta Gerwig');
+  const soloId = randomUUID();
+  const sharedId = randomUUID();
+  const forRemoval = director('Hirokazu Koreeda');
+  const forReplacement = director('Hayao Miyazaki');
+  const forRetention = director('Gus Van Sant');
+  const forInvalidFlag = director('Ida Lupino');
+  const portraits = [
+    forRemoval,
+    forReplacement,
+    forRetention,
+    forInvalidFlag,
+    removable,
+  ];
+
+  const invalidFields = [
+    {
+      reason: 'число вместо имени',
+      fields: { fullName: 42 },
+      error: validation('fullName', 'fullName must be a string'),
+    },
+    {
+      reason: 'нестроковый комментарий',
+      fields: { comment: false },
+      error: validation('comment', 'comment must be a string'),
+    },
+    {
+      reason: 'неизвестное поле',
+      fields: { extra: 'лишнее' },
+      error: validation('property', 'property extra should not exist'),
+    },
+    {
+      reason: 'идентификатор в теле',
+      fields: { id: MISSING_ID },
+      error: validation('property', 'property id should not exist'),
+    },
+    {
+      reason: 'путь к фото в JSON',
+      fields: { photo: '/uploads/directors/other.png' },
+      error: validation('property', 'property photo should not exist'),
+    },
+    {
+      reason: 'обратную связь с фильмами в теле',
+      fields: { moviesManyToMany: [{ id: sharedId }] },
+      error: validation(
+        'property',
+        'property moviesManyToMany should not exist',
+      ),
+    },
+  ];
+
+  const invalidUpdates = [
+    ...invalidFields,
+    ...['', '   ', null].map((fullName) => ({
+      reason: `имя ${JSON.stringify(fullName)}`,
+      fields: { fullName },
+      error: {
+        status: 422,
+        message: 'Произошла ошибка при обновлении режиссёра',
+        violations: { fullName: 'ФИО не может быть пустым' },
+      },
+    })),
+  ].map((row) => ({
+    ...row,
+    original: director(`Invalid update ${row.reason}`),
+  }));
+  const updates = [
+    {
+      result: 'меняет имя и комментарий',
+      original: director('F. Coppola', 2020, 'Прежний комментарий'),
+      fields: {
+        fullName: 'Francis Ford Coppola',
+        comment: 'Новый комментарий',
+      },
+    },
+    {
+      result: 'сохраняет пропущенный комментарий',
+      original: director('F. Lang', 2020, 'Сценарист'),
+      fields: { fullName: 'Fritz Lang' },
+    },
+    {
+      result: 'очищает комментарий по null и сохраняет имя',
+      original: director('Ingmar Bergman', 2020, 'Удалить'),
+      fields: { comment: null },
+    },
+  ];
+
+  // Для сортировок только крайние имена и даты должны быть уникальными.
+  const catalog = [
+    agnes,
+    joel,
+    ethan,
+    wong,
+    linked,
+    ...portraits,
+    ...rejectedWrites.flatMap(({ forUpdate, forDelete }) => [
+      forUpdate,
+      forDelete,
+    ]),
+    ...invalidUpdates.map(({ original }) => original),
+    ...updates.map(({ original }) => original),
+  ];
+
+  async function saveDirectors(...items: DirectorBody[]) {
+    await api.db.getRepository(Director).upsert(
+      items.map((item) => ({
+        ...item,
+        createdAt: new Date(item.createdAt),
+        updatedAt: new Date(item.updatedAt),
+      })),
+      ['id'],
+    );
+  }
+
+  async function saveMovies() {
+    await api.db.getRepository(Movie).save([
+      { id: soloId, title: 'Один режиссёр', directors: [{ id: linked.id }] },
+      {
+        id: sharedId,
+        title: 'Два режиссёра',
+        directors: [{ id: linked.id }, { id: joel.id }],
+      },
+    ]);
+  }
+
+  function put(id: string) {
+    return request(api.server)
+      .put(`/directors/${id}`)
+      .auth(actors.admin.token, { type: 'bearer' });
+  }
+
+  function expectPhotoPath(path: string | null): asserts path is string {
+    expect(path).toMatch(/^\/uploads\/directors\/[^/]+\.png$/);
+  }
+
+  async function uploadPortrait(item: DirectorBody) {
+    const response = await put(item.id)
+      .field('fullName', item.fullName)
+      .attach('photo', PNG_IMAGE, `${randomUUID()}.png`)
+      .expect(200);
+    const { photo } = response.body as Pick<DirectorBody, 'photo'>;
+    expectPhotoPath(photo);
+    // При восстановлении после удаления или замены сервер выдаёт новый адрес.
+    item.photo = photo;
+  }
+
+  beforeAll(async () => {
+    api = await startApi();
+    actors = await createActors(api);
+    await saveDirectors(...catalog);
+    await saveMovies();
+    for (const item of portraits) await uploadPortrait(item);
+  });
+
+  afterAll(async () => {
+    await api?.close();
+  });
+
+  function get(path: string, role: keyof Actors = 'user') {
+    return request(api.server)
+      .get(path)
+      .auth(actors[role].token, { type: 'bearer' })
+      .expect('Content-Type', /application\/json/);
+  }
+
+  function checkReadAccess(path: string) {
+    it.each(rejectedSessions)(
+      'отклоняет запрос $reason',
+      async ({ authorize, error }) => {
+        await authorize(request(api.server).get(path)).expect(
+          error.status,
+          error,
+        );
+      },
+    );
+  }
+
+  function expectCatalog(body: unknown) {
+    expect(body).toHaveLength(catalog.length);
+    expect(body).toEqual(expect.arrayContaining(catalog));
+  }
+
+  async function expectPhoto(path: string | null) {
+    expectPhotoPath(path);
+    await request(api.server)
+      .get(path)
+      .expect('Content-Type', 'image/png')
+      .expect(200, PNG_IMAGE);
+    return path;
+  }
+
+  describe('GET /directors', () => {
+    checkReadAccess('/directors');
+
+    it.each(readers)('возвращает весь справочник для роли %s', async (role) => {
+      const response = await get('/directors', role).expect(200);
+      expectCatalog(response.body);
     });
 
-    it('returns empty violations for a non-admin', async () => {
-      const response = await post({ fullName: 'Valid' }, userToken).expect(403);
+    it.each([
+      {
+        order: 'по умолчанию от новых к старым',
+        query: { limit: 1 },
+        expected: [joel],
+      },
+      {
+        order: 'по имени по возрастанию',
+        query: { sortBy: 'fullName', sortOrder: 'ASC', limit: 2 },
+        expected: [agnes, ethan],
+      },
+      {
+        order: 'по имени по убыванию',
+        query: { sortBy: 'fullName', sortOrder: 'DESC', limit: 2 },
+        expected: [wong, joel],
+      },
+      {
+        order: 'по дате без указания направления',
+        query: { sortBy: 'createdAt', limit: 2 },
+        expected: [ethan, agnes],
+      },
+      {
+        order: 'по дате по убыванию',
+        query: { sortBy: 'createdAt', sortOrder: 'DESC', limit: 2 },
+        expected: [joel, wong],
+      },
+    ])(
+      'применяет лимит после сортировки $order',
+      async ({ query, expected }) => {
+        await get('/directors', 'guest').query(query).expect(200, expected);
+      },
+    );
 
-      expect(response.body).toEqual({
-        status: 403,
-        message: 'Admin access required',
-        violations: {},
+    it.each([
+      { limit: '0' },
+      { limit: '-1' },
+      { limit: 'abc' },
+      { sortBy: 'comment' },
+    ])(
+      'возвращает весь справочник при неподдерживаемом параметре %j',
+      async (query) => {
+        const response = await get('/directors').query(query).expect(200);
+        expectCatalog(response.body);
+      },
+    );
+  });
+
+  describe('GET /directors/stats', () => {
+    checkReadAccess('/directors/stats');
+
+    it.each(readers)(
+      'возвращает точное число режиссёров для роли %s',
+      async (role) => {
+        await get('/directors/stats', role).expect(200, {
+          total: catalog.length,
+        });
+      },
+    );
+  });
+
+  describe('GET /directors/:id', () => {
+    checkReadAccess(`/directors/${joel.id}`);
+
+    it.each(readers)(
+      'возвращает карточку без обратных ссылок на фильмы для роли %s',
+      async (role) => {
+        await get(`/directors/${joel.id}`, role).expect(200, joel);
+      },
+    );
+
+    it.each(missingIds)(
+      'сообщает об отсутствии режиссёра с ID %s',
+      async (id) => {
+        await get(`/directors/${id}`, 'guest').expect(404, notFound(id));
+      },
+    );
+  });
+
+  describe('POST /directors', () => {
+    const fullName = 'Кристофер Нолан';
+    const comment = 'Режиссёр и сценарист';
+    const post = () =>
+      request(api.server)
+        .post('/directors')
+        .auth(actors.admin.token, { type: 'bearer' });
+
+    afterEach(async () => {
+      await api.db.getRepository(Director).delete({ fullName });
+    });
+
+    it.each(rejectedWrites)(
+      'не создаёт режиссёра $reason',
+      async ({ authorize, error }) => {
+        await authorize(request(api.server).post('/directors'))
+          .send({ fullName })
+          .expect(error.status, error);
+        const response = await get('/directors').expect(200);
+        expectCatalog(response.body);
+      },
+    );
+
+    it('отказывает гостю до проверки обязательных полей', async () => {
+      await request(api.server)
+        .post('/directors')
+        .auth(actors.guest.token, { type: 'bearer' })
+        .send({})
+        .expect(403, forbidden);
+    });
+
+    it('сохраняет созданного администратором режиссёра с комментарием', async () => {
+      const response = await post().send({ fullName, comment }).expect(201);
+      const created = response.body as DirectorBody;
+      expect(created).toStrictEqual({
+        id: uuid,
+        fullName,
+        comment,
+        photo: null,
+        createdAt: timestamp,
+        updatedAt: timestamp,
       });
+      await get(`/directors/${created.id}`).expect(200, created);
+    });
+
+    it('отдаёт загруженное администратором фото без токена по адресу из карточки', async () => {
+      const response = await post()
+        .field('fullName', fullName)
+        .attach('photo', PNG_IMAGE, 'director.png')
+        .expect(201);
+      const created = response.body as DirectorBody;
+      expect(created).toStrictEqual({
+        id: uuid,
+        fullName,
+        comment: null,
+        photo: created.photo,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      });
+      await get(`/directors/${created.id}`).expect(200, created);
+      await expectPhoto(created.photo);
+    });
+
+    it.each(invalidFields)('отклоняет $reason', async ({ fields, error }) => {
+      await post()
+        .send({ fullName, ...fields })
+        .expect(422, error);
+    });
+
+    it.each([{}, { fullName: null }])(
+      'требует строковое имя для тела %j',
+      async (body) => {
+        await post()
+          .send(body)
+          .expect(422, validation('fullName', 'fullName must be a string'));
+      },
+    );
+
+    it.each(['', '   '])('отклоняет пустое имя %j', async (fullName) => {
+      await post()
+        .send({ fullName })
+        .expect(422, {
+          status: 422,
+          message: 'Произошла ошибка при создании режиссёра',
+          violations: { fullName: 'ФИО обязательно' },
+        });
     });
   });
 
   describe('PUT /directors/:id', () => {
-    it('returns a field violation for a blank fullName', async () => {
-      const created = await post(
-        { fullName: 'Before update' },
-        adminToken,
-      ).expect(201);
+    it.each(rejectedWrites)(
+      'не изменяет карточку $reason',
+      async ({ authorize, error, forUpdate: original }) => {
+        await authorize(request(api.server).put(`/directors/${original.id}`))
+          .send({ fullName: 'Подмена' })
+          .expect(error.status, error);
+        await get(`/directors/${original.id}`).expect(200, original);
+      },
+    );
 
-      const response = await request(app.getHttpServer())
-        .put(`/directors/${(created.body as { id: string }).id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ fullName: '   ' })
-        .expect(422);
+    it.each(updates)(
+      'по запросу администратора $result',
+      async ({ original, fields }) => {
+        const { id, photo, createdAt, updatedAt } = original;
+        try {
+          // PUT опускает пропущенное имя и возвращает null для пропущенного
+          // комментария. В сохранённой карточке оба поля остаются прежними.
+          await put(id)
+            .send(fields)
+            .expect(200, {
+              id,
+              photo,
+              comment: null,
+              ...fields,
+              createdAt,
+              updatedAt,
+            });
+          await get(`/directors/${id}`).expect(200, { ...original, ...fields });
+        } finally {
+          await saveDirectors(original);
+        }
+      },
+    );
 
-      expect(response.body).toEqual({
-        status: 422,
-        message: 'Произошла ошибка при обновлении режиссёра',
-        violations: { fullName: 'ФИО не может быть пустым' },
-      });
+    it('удаляет фотографию по флагу removePhoto в JSON', async () => {
+      const { id, fullName } = forRemoval;
+      const photo = await expectPhoto(forRemoval.photo);
+      const expected = { ...forRemoval, photo: null };
+      try {
+        await put(id)
+          .send({ fullName, removePhoto: true })
+          .expect(200, { ...expected, removePhoto: true });
+        await get(`/directors/${id}`).expect(200, expected);
+        await request(api.server).get(photo).expect(404);
+      } finally {
+        await uploadPortrait(forRemoval);
+      }
     });
+
+    it('сохраняет фотографию при removePhoto=false', async () => {
+      const { id, fullName, photo, createdAt, updatedAt } = forRetention;
+      // Без изменения полей в ответе PUT нет ключа comment.
+      await put(id).send({ fullName, removePhoto: false }).expect(200, {
+        id,
+        fullName,
+        photo,
+        createdAt,
+        updatedAt,
+        removePhoto: false,
+      });
+      await get(`/directors/${id}`).expect(200, forRetention);
+      await expectPhoto(photo);
+    });
+
+    it('заменяет фотографию и прекращает отдавать прежний файл', async () => {
+      const { id, fullName } = forReplacement;
+      const previous = await expectPhoto(forReplacement.photo);
+      try {
+        const response = await put(id)
+          .field('fullName', fullName)
+          .attach('photo', PNG_IMAGE, 'replacement.png')
+          .expect(200);
+        const updated = response.body as DirectorBody;
+        expect(updated).toStrictEqual({
+          ...forReplacement,
+          photo: updated.photo,
+        });
+        expect(updated.photo).not.toBe(previous);
+        await get(`/directors/${id}`).expect(200, updated);
+        await expectPhoto(updated.photo);
+        await request(api.server).get(previous).expect(404);
+      } finally {
+        await uploadPortrait(forReplacement);
+      }
+    });
+
+    it('отклоняет строковый removePhoto из multipart и сохраняет фото', async () => {
+      const { id, photo } = forInvalidFlag;
+      await put(id)
+        .field('fullName', 'Подмена')
+        .field('removePhoto', 'true')
+        .expect(
+          422,
+          validation('removePhoto', 'removePhoto must be a boolean value'),
+        );
+      await get(`/directors/${id}`).expect(200, forInvalidFlag);
+      await expectPhoto(photo);
+    });
+
+    it.each(invalidUpdates)(
+      'отклоняет $reason без изменения карточки',
+      async ({ fields, error, original }) => {
+        await put(original.id)
+          .send({ comment: 'Подмена', ...fields })
+          .expect(422, error);
+        await get(`/directors/${original.id}`).expect(200, original);
+      },
+    );
+
+    it.each(missingIds)(
+      'сообщает об отсутствии режиссёра с ID %s',
+      async (id) => {
+        await put(id).send({ fullName: 'Новое имя' }).expect(404, notFound(id));
+      },
+    );
   });
 
-  describe('GET /directors/:id', () => {
-    it('returns empty violations when the record is missing', async () => {
-      const response = await request(app.getHttpServer())
-        .get(`/directors/${MISSING_ID}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(404);
+  describe('DELETE /directors/:id', () => {
+    it.each(rejectedWrites)(
+      'не удаляет режиссёра $reason',
+      async ({ authorize, error, forDelete: original }) => {
+        await authorize(
+          request(api.server).delete(`/directors/${original.id}`),
+        ).expect(error.status, error);
+        await get(`/directors/${original.id}`).expect(200, original);
+      },
+    );
 
-      expect(response.body).toEqual({
-        status: 404,
-        message: `Режиссёр с ID ${MISSING_ID} не найден`,
-        violations: {},
-      });
+    async function remove(id: string) {
+      await request(api.server)
+        .delete(`/directors/${id}`)
+        .auth(actors.admin.token, { type: 'bearer' })
+        .expect(200, '');
+      await get(`/directors/${id}`).expect(404, notFound(id));
+    }
+
+    it('по запросу администратора удаляет карточку вместе с фотографией', async () => {
+      const photo = await expectPhoto(removable.photo);
+      try {
+        await remove(removable.id);
+        await request(api.server).get(photo).expect(404);
+      } finally {
+        await saveDirectors({ ...removable, photo: null });
+        await uploadPortrait(removable);
+      }
     });
-  });
 
-  describe('Токен из POST /auth/guest', () => {
-    let guestAccountToken: string;
-
-    beforeAll(async () => {
-      const queryRunner = app.get(DataSource).createQueryRunner();
+    it('убирает режиссёра из всех фильмов, сохраняя фильмы и второго режиссёра', async () => {
+      const solo = await get(`/movies/${soloId}`).expect(200);
+      const shared = await get(`/movies/${sharedId}`).expect(200);
+      expect(solo.body).toHaveProperty('directors', [linked]);
+      expect(shared.body).toHaveProperty(
+        'directors',
+        expect.arrayContaining([linked, joel]),
+      );
 
       try {
-        await new GuestAccount1793042069400().up(queryRunner);
+        await remove(linked.id);
+
+        const soloAfter = await get(`/movies/${soloId}`).expect(200);
+        const sharedAfter = await get(`/movies/${sharedId}`).expect(200);
+        expect(soloAfter.body).toMatchObject({
+          id: soloId,
+          title: 'Один режиссёр',
+          directors: [],
+        });
+        expect(sharedAfter.body).toMatchObject({
+          id: sharedId,
+          title: 'Два режиссёра',
+          directors: [joel],
+        });
       } finally {
-        await queryRunner.release();
+        await saveDirectors(linked);
+        await saveMovies();
       }
-
-      const response = await request(app.getHttpServer())
-        .post('/auth/guest')
-        .expect(200);
-      guestAccountToken = response.body.token;
     });
 
-    it('GET /directors возвращает 200, POST /directors возвращает 403', async () => {
-      await request(app.getHttpServer())
-        .get('/directors')
-        .set('Authorization', `Bearer ${guestAccountToken}`)
-        .expect(200);
-      await request(app.getHttpServer())
-        .post('/directors')
-        .set('Authorization', `Bearer ${guestAccountToken}`)
-        .send({})
-        .expect(403);
-    });
-  });
-});
-
-/**
- * E2E тесты модуля directors.
- * Публичных эндпоинтов нет: все GET защищены как минимум ролью GUEST.
- */
-
-@Module({
-  imports: [
-    TypeOrmModule.forRoot(e2eDbConfig),
-    TypeOrmModule.forFeature([Book, Author]),
-    AuthModule,
-    UsersModule,
-    DirectorsModule,
-  ],
-  providers: [AuthMiddleware, AdminMiddleware],
-})
-class DirectorsE2ETestModule implements NestModule {
-  configure(consumer: MiddlewareConsumer): void {
-    consumer
-      .apply(AuthMiddleware)
-      .forRoutes(
-        { path: 'directors', method: RequestMethod.GET },
-        { path: 'directors/(.*)', method: RequestMethod.GET },
-      );
-    consumer
-      .apply(AuthMiddleware, AdminMiddleware)
-      .forRoutes(
-        { path: 'directors', method: RequestMethod.POST },
-        { path: 'directors/:id', method: RequestMethod.PUT },
-        { path: 'directors/:id', method: RequestMethod.DELETE },
-      );
-  }
-}
-
-describe('Directors Module E2E Tests', () => {
-  let app: INestApplication;
-  let usersRepository: Repository<User>;
-  let directorsRepository: Repository<Director>;
-  let jwtService: JwtService;
-
-  let adminToken: string;
-  let userToken: string;
-  let guestToken: string;
-  let testDirector: Director;
-
-  beforeAll(async () => {
-    process.env.JWT_SECRET = 'test-secret-directors-e2e';
-    jest.setTimeout(20000);
-
-    if (e2eDbConfig.database !== TEST_DB_NAME) {
-      throw new Error(
-        `E2E tests must run against test DB "${TEST_DB_NAME}". Current database is "${e2eDbConfig.database}".`,
-      );
-    }
-
-    const moduleFixture: TestingModule = await Test.createTestingModule({
-      imports: [DirectorsE2ETestModule],
-    }).compile();
-
-    app = moduleFixture.createNestApplication();
-    app.useGlobalPipes(
-      new ValidationPipe({
-        errorHttpStatusCode: 422,
-        transform: true,
-        whitelist: true,
-        forbidNonWhitelisted: false,
-      }),
+    it.each(missingIds)(
+      'сообщает об отсутствии режиссёра с ID %s',
+      async (id) => {
+        await request(api.server)
+          .delete(`/directors/${id}`)
+          .auth(actors.admin.token, { type: 'bearer' })
+          .expect(404, notFound(id));
+      },
     );
-    await app.init();
-
-    const dataSource = moduleFixture.get(DataSource);
-    const [{ current_database: actualDb }] = await dataSource.query(
-      'SELECT current_database() AS current_database',
-    );
-    if (actualDb !== TEST_DB_NAME) {
-      await app.close();
-      throw new Error(
-        `Connected to database "${actualDb}" instead of test DB "${TEST_DB_NAME}". Aborting.`,
-      );
-    }
-
-    usersRepository = moduleFixture.get(getRepositoryToken(User));
-    directorsRepository = moduleFixture.get(getRepositoryToken(Director));
-    jwtService = moduleFixture.get(JwtService);
-
-    const [adminUser, plainUser, guestUser] = [
-      usersRepository.create({
-        id: '550e8400-e29b-41d4-a716-446655440001',
-        username: 'admin',
-        email: 'admin@example.com',
-        name: 'Admin',
-        passwordHash: '$2b$10$hash',
-        role: UserRole.ADMIN,
-        isActive: true,
-      }),
-      usersRepository.create({
-        id: '550e8400-e29b-41d4-a716-446655440002',
-        username: 'user',
-        email: 'user@example.com',
-        name: 'User',
-        passwordHash: '$2b$10$hash',
-        role: UserRole.USER,
-        isActive: true,
-      }),
-      usersRepository.create({
-        id: '550e8400-e29b-41d4-a716-446655440003',
-        username: 'guest',
-        email: 'guest@example.com',
-        name: 'Guest',
-        passwordHash: '$2b$10$hash',
-        role: UserRole.GUEST,
-        isActive: true,
-      }),
-    ];
-    await usersRepository.save([adminUser, plainUser, guestUser]);
-
-    adminToken = jwtService.generateToken(adminUser);
-    userToken = jwtService.generateToken(plainUser);
-    guestToken = jwtService.generateToken(guestUser);
-
-    testDirector = directorsRepository.create({
-      id: '660e8400-e29b-41d4-a716-446655440001',
-      fullName: 'Квентин Тарантино',
-      comment: null,
-      photo: null,
-    });
-    await directorsRepository.save(testDirector);
-  });
-
-  afterAll(async () => {
-    if (app) await app.close();
-  });
-
-  describe('Доступ по ролям: GET (только для авторизованных)', () => {
-    it('GET /directors без токена возвращает 401', () => {
-      return request(app.getHttpServer()).get('/directors').expect(401);
-    });
-
-    it('GET /directors/stats без токена возвращает 401', () => {
-      return request(app.getHttpServer()).get('/directors/stats').expect(401);
-    });
-
-    it('GET /directors/:id без токена возвращает 401', () => {
-      return request(app.getHttpServer())
-        .get(`/directors/${testDirector.id}`)
-        .expect(401);
-    });
-
-    it('GET /directors с токеном GUEST возвращает 200 и массив', () => {
-      return request(app.getHttpServer())
-        .get('/directors')
-        .set('Authorization', `Bearer ${guestToken}`)
-        .expect(200)
-        .expect((res) => expect(Array.isArray(res.body)).toBe(true));
-    });
-
-    it('GET /directors/stats с токеном GUEST возвращает 200 и total', () => {
-      return request(app.getHttpServer())
-        .get('/directors/stats')
-        .set('Authorization', `Bearer ${guestToken}`)
-        .expect(200)
-        .expect((res) => {
-          expect(res.body).toHaveProperty('total');
-          expect(typeof res.body.total).toBe('number');
-        });
-    });
-
-    it('GET /directors/:id с токеном GUEST возвращает 200', () => {
-      return request(app.getHttpServer())
-        .get(`/directors/${testDirector.id}`)
-        .set('Authorization', `Bearer ${guestToken}`)
-        .expect(200)
-        .expect((res) => {
-          expect(res.body.id).toBe(testDirector.id);
-          expect(res.body.fullName).toBe(testDirector.fullName);
-        });
-    });
-
-    it('GET /directors с USER и ADMIN возвращает 200', async () => {
-      await request(app.getHttpServer())
-        .get('/directors')
-        .set('Authorization', `Bearer ${userToken}`)
-        .expect(200);
-      await request(app.getHttpServer())
-        .get('/directors')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(200);
-    });
-  });
-
-  describe('Доступ по ролям: POST /directors', () => {
-    it('POST без токена возвращает 401', () => {
-      return request(app.getHttpServer())
-        .post('/directors')
-        .send({ fullName: 'Новый режиссёр' })
-        .expect(401);
-    });
-
-    it('POST с USER/GUEST возвращает 403', async () => {
-      await request(app.getHttpServer())
-        .post('/directors')
-        .set('Authorization', `Bearer ${userToken}`)
-        .send({ fullName: 'Режиссёр' })
-        .expect(403);
-      await request(app.getHttpServer())
-        .post('/directors')
-        .set('Authorization', `Bearer ${guestToken}`)
-        .send({ fullName: 'Режиссёр' })
-        .expect(403);
-    });
-
-    it('POST с ADMIN возвращает 201', () => {
-      return request(app.getHttpServer())
-        .post('/directors')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ fullName: 'Кристофер Нолан', comment: 'Режиссёр' })
-        .expect(201)
-        .expect((res) => {
-          expect(res.body.id).toBeDefined();
-          expect(res.body.fullName).toBe('Кристофер Нолан');
-        });
-    });
-  });
-
-  describe('Доступ по ролям: PUT и DELETE', () => {
-    it('PUT без токена возвращает 401', () => {
-      return request(app.getHttpServer())
-        .put(`/directors/${testDirector.id}`)
-        .send({ fullName: 'Обновлено' })
-        .expect(401);
-    });
-
-    it('PUT с USER/GUEST возвращает 403', async () => {
-      await request(app.getHttpServer())
-        .put(`/directors/${testDirector.id}`)
-        .set('Authorization', `Bearer ${userToken}`)
-        .send({ fullName: 'Обновлено' })
-        .expect(403);
-      await request(app.getHttpServer())
-        .put(`/directors/${testDirector.id}`)
-        .set('Authorization', `Bearer ${guestToken}`)
-        .send({ fullName: 'Обновлено' })
-        .expect(403);
-    });
-
-    it('PUT с ADMIN возвращает 200', async () => {
-      await request(app.getHttpServer())
-        .put(`/directors/${testDirector.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ fullName: 'Квентин Тарантино (обновлено)' })
-        .expect(200);
-      await directorsRepository.update(testDirector.id, {
-        fullName: testDirector.fullName,
-      });
-    });
-
-    let directorToDelete: Director;
-    beforeAll(async () => {
-      directorToDelete = directorsRepository.create({
-        fullName: 'На удаление',
-      });
-      await directorsRepository.save(directorToDelete);
-    });
-
-    it('DELETE без токена возвращает 401', () => {
-      return request(app.getHttpServer())
-        .delete(`/directors/${directorToDelete.id}`)
-        .expect(401);
-    });
-
-    it('DELETE с USER/GUEST возвращает 403', async () => {
-      await request(app.getHttpServer())
-        .delete(`/directors/${directorToDelete.id}`)
-        .set('Authorization', `Bearer ${userToken}`)
-        .expect(403);
-      await request(app.getHttpServer())
-        .delete(`/directors/${directorToDelete.id}`)
-        .set('Authorization', `Bearer ${guestToken}`)
-        .expect(403);
-    });
-
-    it('DELETE с ADMIN возвращает 200', async () => {
-      await request(app.getHttpServer())
-        .delete(`/directors/${directorToDelete.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(200);
-      const found = await directorsRepository.findOne({
-        where: { id: directorToDelete.id },
-      });
-      expect(found).toBeNull();
-    });
-  });
-
-  describe('Крайние сценарии: создание', () => {
-    it('POST с пустым fullName возвращает 422', () => {
-      return request(app.getHttpServer())
-        .post('/directors')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ fullName: '   ' })
-        .expect(422)
-        .expect((res) => expect(res.body.violations).toBeDefined());
-    });
-  });
-
-  describe('Крайние сценарии: получение и обновление', () => {
-    it('GET /directors/:id с несуществующим UUID возвращает 404', () => {
-      return request(app.getHttpServer())
-        .get('/directors/550e8400-e29b-41d4-a716-446655440099')
-        .set('Authorization', `Bearer ${guestToken}`)
-        .expect(404);
-    });
-
-    it('GET /directors/:id с невалидным UUID возвращает 404 или 400', async () => {
-      const res = await request(app.getHttpServer())
-        .get('/directors/not-a-uuid')
-        .set('Authorization', `Bearer ${guestToken}`);
-      expect([400, 404]).toContain(res.status);
-    });
-
-    it('PUT с пустым fullName возвращает 422', () => {
-      return request(app.getHttpServer())
-        .put(`/directors/${testDirector.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ fullName: '   ' })
-        .expect(422);
-    });
-
-    it('PUT с несуществующим id возвращает 404', () => {
-      return request(app.getHttpServer())
-        .put('/directors/550e8400-e29b-41d4-a716-446655440099')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ fullName: 'Имя' })
-        .expect(404);
-    });
-
-    it('DELETE с несуществующим id возвращает 404', () => {
-      return request(app.getHttpServer())
-        .delete('/directors/550e8400-e29b-41d4-a716-446655440099')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(404);
-    });
-  });
-
-  describe('Крайние сценарии: список и фильтры', () => {
-    it('GET /directors?sortBy=fullName&sortOrder=ASC возвращает 200', () => {
-      return request(app.getHttpServer())
-        .get('/directors?sortBy=fullName&sortOrder=ASC')
-        .set('Authorization', `Bearer ${guestToken}`)
-        .expect(200)
-        .expect((res) => expect(Array.isArray(res.body)).toBe(true));
-    });
-
-    it('GET /directors?limit=1 возвращает не более 1', () => {
-      return request(app.getHttpServer())
-        .get('/directors?limit=1')
-        .set('Authorization', `Bearer ${guestToken}`)
-        .expect(200)
-        .expect((res) => {
-          expect(Array.isArray(res.body)).toBe(true);
-          expect(res.body.length).toBeLessThanOrEqual(1);
-        });
-    });
-  });
-
-  describe('Невалидный токен', () => {
-    it('GET /directors с невалидным токеном возвращает 401', () => {
-      return request(app.getHttpServer())
-        .get('/directors')
-        .set('Authorization', 'Bearer invalid-token')
-        .expect(401);
-    });
-
-    it('POST /directors с невалидным токеном возвращает 401', () => {
-      return request(app.getHttpServer())
-        .post('/directors')
-        .set('Authorization', 'Bearer invalid-token')
-        .send({ fullName: 'Имя' })
-        .expect(401);
-    });
   });
 });
