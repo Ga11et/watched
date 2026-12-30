@@ -13,7 +13,7 @@ export class DeleteAuthorAction {
   async execute(id: string): Promise<AuthorWriteResult<readonly []>> {
     try {
       const deleted = await this.db.transaction(async (manager) => {
-        const author = await this.authors.findByForUpdate(id, manager);
+        const author = await this.authors.findByIdForUpdate(id, manager);
         if (!author) return null;
 
         await this.authors.remove(author.id, manager);

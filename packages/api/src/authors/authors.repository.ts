@@ -37,7 +37,10 @@ export class AuthorsRepository {
     return this.authors.findOneBy({ id });
   }
 
-  findByForUpdate(id: string, manager: EntityManager): Promise<Author | null> {
+  findByIdForUpdate(
+    id: string,
+    manager: EntityManager,
+  ): Promise<Author | null> {
     return manager.findOne(Author, {
       where: { id },
       lock: { mode: 'pessimistic_write' },

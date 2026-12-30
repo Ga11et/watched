@@ -25,7 +25,7 @@ export class UpdateAuthorAction {
     try {
       const result = await this.db.transaction<AuthorWriteResult>(
         async (manager) => {
-          const author = await this.authors.findByForUpdate(
+          const author = await this.authors.findByIdForUpdate(
             ids.authorId,
             manager,
           );

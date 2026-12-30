@@ -53,12 +53,12 @@ export class AuthorsService {
     return this.toAuthorDto(author);
   }
 
-  async findByForUpdate(
+  async findByIdForUpdate(
     id: string,
     manager: EntityManager,
   ): Promise<Author | null> {
     if (!isUuid(id)) return null;
-    return this.authors.findByForUpdate(id, manager);
+    return this.authors.findByIdForUpdate(id, manager);
   }
 
   async save(author: Author, manager: EntityManager): Promise<AuthorDto> {
