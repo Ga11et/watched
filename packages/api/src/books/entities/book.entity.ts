@@ -7,7 +7,7 @@ import {
 } from 'typeorm';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Author } from '../../authors/entities/author.entity';
-import { BookAuthorDto } from '../dto/response/book-author.dto';
+import { BookAuthorDto } from '../../authors/dto/response/book-author.dto';
 
 @Entity()
 export class Book {
