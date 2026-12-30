@@ -65,9 +65,9 @@ stores only temporary uploads.
    format check, decoding or conversion. The response contains `id` and `expiresAt`.
    The original stays in `private-uploads/`. There is no download route by ID.
 2. Within 24 hours, the consuming action calls `FilesService.take({ fileId, ownerId }, manager)`
-   inside its transaction. The service reads the upload without locking it and deletes
-   the row only if the owner matches and the upload is still valid. Only the request
-   that deleted one row receives the private path and declared content type.
+   inside its transaction. The service locks the owner's row for update, checks
+   expiry after acquiring the lock, deletes the row and returns the private path
+   and declared content type.
    A missing, foreign, expired or consumed ID returns `null`. In that case the
    action must abort the transaction.
 3. The consuming module copies the file and saves its public path in the same transaction.
@@ -78,7 +78,7 @@ stores only temporary uploads.
 Run `pnpm --filter api files:cleanup` with the API database environment configured
 to remove expired uploads. In the production API container, run
 `node dist/files/commands/cleanup-files.command.js`. The command is idempotent
-and only processes files with a temporary row.
+and processes one expired upload per transaction, skipping locked rows.
 
 ## Deployment
 

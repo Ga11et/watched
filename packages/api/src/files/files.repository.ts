@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, LessThanOrEqual, MoreThan, Repository } from 'typeorm';
+import { EntityManager, LessThanOrEqual, Repository } from 'typeorm';
 import { MediaFile } from './entities/media-file.entity';
 import type { TakeUploadInput } from './files.types';
 
@@ -18,35 +18,24 @@ export class FilesRepository {
     return file.id;
   }
 
-  findById(id: string, manager: EntityManager): Promise<MediaFile | null> {
-    return manager.findOneBy(MediaFile, { id });
-  }
-
-  async remove(
-    { fileId, ownerId }: TakeUploadInput,
+  findOneForUpdate(
+    filter: TakeUploadInput | { readonly expiredBy: Date },
     manager: EntityManager,
-  ): Promise<boolean> {
-    const result = await manager.delete(MediaFile, {
-      id: fileId,
-      ownerId,
-      expiresAt: MoreThan(new Date()),
-    });
-    return result.affected === 1;
-  }
-
-  lockExpired(
-    manager: EntityManager,
-  ): Promise<Pick<MediaFile, 'id' | 'path'>[]> {
-    return manager.find(MediaFile, {
-      select: { id: true, path: true },
-      where: {
-        expiresAt: LessThanOrEqual(new Date()),
+  ): Promise<MediaFile | null> {
+    const cleanup = 'expiredBy' in filter;
+    return manager.findOne(MediaFile, {
+      where: cleanup
+        ? { expiresAt: LessThanOrEqual(filter.expiredBy) }
+        : { id: filter.fileId, ownerId: filter.ownerId },
+      ...(cleanup && { order: { expiresAt: 'ASC' } }),
+      lock: {
+        mode: 'pessimistic_write',
+        ...(cleanup && { onLocked: 'skip_locked' }),
       },
-      lock: { mode: 'pessimistic_write', onLocked: 'skip_locked' },
     });
   }
 
-  async removeExpired(id: string, manager: EntityManager): Promise<void> {
+  async remove(id: string, manager: EntityManager): Promise<void> {
     await manager.delete(MediaFile, id);
   }
 }

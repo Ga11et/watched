@@ -49,17 +49,17 @@ export class FilesService {
   }
 
   async take(
-    input: TakeUploadInput,
+    { fileId, ownerId }: TakeUploadInput,
     manager: EntityManager,
   ): Promise<UploadedFile | null> {
-    if (!isUuid(input.fileId)) return null;
-    const file = await this.files.findById(input.fileId, manager);
-    if (!file || file.ownerId !== input.ownerId) return null;
+    if (!isUuid(fileId)) return null;
+    const file = await this.files.findOneForUpdate(
+      { fileId, ownerId },
+      manager,
+    );
+    if (!file || file.expiresAt.getTime() <= Date.now()) return null;
 
-    // Оба запроса могут прочитать запись, но удалить её сможет только один.
-    const removed = await this.files.remove(input, manager);
-    // Пока DELETE ждал завершения другой транзакции, срок мог истечь.
-    if (!removed || file.expiresAt.getTime() <= Date.now()) return null;
+    await this.files.remove(file.id, manager);
     return { path: file.path, contentType: file.contentType };
   }
 
@@ -75,14 +75,19 @@ export class FilesService {
     }
   }
 
-  deleteExpired(): Promise<number> {
-    return this.db.transaction(async (manager) => {
-      const expired = await this.files.lockExpired(manager);
-      for (const file of expired) {
+  async deleteExpired(): Promise<number> {
+    const expiredBy = new Date();
+    let deleted = 0;
+    while (true) {
+      const removed = await this.db.transaction(async (manager) => {
+        const file = await this.files.findOneForUpdate({ expiredBy }, manager);
+        if (!file) return false;
         await rm(file.path, { force: true });
-        await this.files.removeExpired(file.id, manager);
-      }
-      return expired.length;
-    });
+        await this.files.remove(file.id, manager);
+        return true;
+      });
+      if (!removed) return deleted;
+      deleted++;
+    }
   }
 }
