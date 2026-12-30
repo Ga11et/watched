@@ -6,8 +6,8 @@ import {
   ManyToMany,
 } from 'typeorm';
 import { ApiProperty } from '@nestjs/swagger';
+import { MovieDirectorDto } from '../../directors/dto/response/movie-director.dto';
 import { Director } from '../../directors/entities/director.entity';
-import { MovieDirectorDto } from '../dto/response/movie-director.dto';
 
 @Entity()
 export class Movie {

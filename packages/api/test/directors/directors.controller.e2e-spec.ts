@@ -594,14 +594,26 @@ describe('DirectorsController (e2e)', () => {
       },
     );
 
-    it('описывает режиссёров фильма через локальный MovieDirectorDto', () => {
-      expect(document.components?.schemas?.Movie).toHaveProperty(
+    it('описывает режиссёров фильма отдельной схемой MovieDirectorDto', () => {
+      const schemas = document.components?.schemas;
+      expect(schemas?.Movie).toHaveProperty(
         'properties.directors',
         expect.objectContaining({
           type: 'array',
           items: { $ref: '#/components/schemas/MovieDirectorDto' },
         }),
       );
+      const director = schemas?.MovieDirectorDto;
+      const fields =
+        director && 'properties' in director ? director.properties : {};
+      expect(Object.keys(fields ?? {}).sort()).toEqual([
+        'comment',
+        'createdAt',
+        'fullName',
+        'id',
+        'photo',
+        'updatedAt',
+      ]);
     });
 
     it('описывает total как обязательное неотрицательное целое', () => {
