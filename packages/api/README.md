@@ -55,31 +55,6 @@ pnpm test
 The command runs only `test/**/*.e2e-spec.ts` in Docker and removes the temporary
 PostgreSQL environment on exit. See the [API test rules](../../docs/rules/tests.md).
 
-## File uploads
-
-Apply the `MediaFiles` migration before starting the API. The `media_file` table
-stores only temporary uploads.
-
-1. Send one `file` to `POST /files` as `multipart/form-data` with a Bearer token
-   for a user or administrator. The API accepts any file without a size limit,
-   format check, decoding or conversion. The response contains `id` and `expiresAt`.
-   The original stays in `private-uploads/`. There is no download route by ID.
-2. Within 24 hours, the consuming action calls `FilesService.take({ fileId, ownerId }, manager)`
-   inside its transaction. The service locks the owner's row for update, checks
-   expiry after acquiring the lock, deletes the row and returns the private path
-   and declared content type.
-   A missing, foreign, expired or consumed ID returns `null`. In that case the
-   action must abort the transaction.
-3. The consuming module copies the file and saves its public path in the same transaction.
-   On rollback, remove the new copy. The temporary row and original remain available for retry.
-   After commit, call `FilesService.removeFile(upload)` to delete the private original
-   and remove the previous public file if it is unused.
-
-Run `pnpm --filter api files:cleanup` with the API database environment configured
-to remove expired uploads. In the production API container, run
-`node dist/files/commands/cleanup-files.command.js`. The command is idempotent
-and processes one expired upload per transaction, skipping locked rows.
-
 ## Deployment
 
 When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
