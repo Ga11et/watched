@@ -9,6 +9,7 @@ import {
 } from 'typeorm';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Publisher } from '../../publishers/entities/publisher.entity';
+import { GamePublisherDto } from '../../publishers/dto/response/game-publisher.dto';
 import { Developer } from '../../developers/entities/developer.entity';
 import { GameDeveloperDto } from '../dto/response/game-developer.dto';
 
@@ -65,7 +66,7 @@ export class Game {
 
   @ApiPropertyOptional({
     description: 'Издатели игры',
-    type: () => [Publisher],
+    type: () => [GamePublisherDto],
   })
   @ManyToMany(() => Publisher, (publisher) => publisher.games)
   @JoinTable({

@@ -1,211 +1,209 @@
 import {
-  Controller,
-  Get,
-  Post,
   Body,
-  Param,
-  Put,
+  Controller,
   Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  InternalServerErrorException,
+  NotFoundException,
+  Param,
+  Patch,
+  Post,
   Query,
-  UseInterceptors,
-  UploadedFile,
+  Req,
+  UnprocessableEntityException,
+  UseGuards,
 } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
 import {
-  ApiTags,
+  ApiBadRequestResponse,
+  ApiBearerAuth,
+  ApiCreatedResponse,
+  ApiForbiddenResponse,
+  ApiInternalServerErrorResponse,
+  ApiNoContentResponse,
+  ApiNotFoundResponse,
+  ApiOkResponse,
   ApiOperation,
-  ApiResponse,
-  ApiParam,
-  ApiBody,
-  ApiConsumes,
-  ApiQuery,
+  ApiTags,
+  ApiUnauthorizedResponse,
+  ApiUnprocessableEntityResponse,
+  ApiUnsupportedMediaTypeResponse,
 } from '@nestjs/swagger';
+import type { RequestWithUser } from '../auth/auth.types';
+import { ApiErrorDto } from '../common/dto/response/api-error.dto';
+import { CreatePublisherAction } from './actions/create-publisher.action';
+import { DeletePublisherAction } from './actions/delete-publisher.action';
+import { UpdatePublisherAction } from './actions/update-publisher.action';
+import { adminOnlyGuard, jsonOnlyGuard } from './publishers.guards';
 import { PublishersService } from './publishers.service';
-import { Publisher } from './entities/publisher.entity';
-import { CreatePublisherDto } from './dto/create-publisher.dto';
-import { UpdatePublisherDto } from './dto/update-publisher.dto';
+import { CreatePublisherDto } from './dto/body/create-publisher.dto';
+import { UpdatePublisherDto } from './dto/body/update-publisher.dto';
+import { PublisherIdParamsDto } from './dto/params/publisher-id-params.dto';
+import { ListPublishersQueryDto } from './dto/query/list-publishers-query.dto';
+import { PublisherDetailsDto } from './dto/response/publisher-details.dto';
+import { PublisherDto } from './dto/response/publisher.dto';
+import { PublisherStatsDto } from './dto/response/publisher-stats.dto';
 
 @ApiTags('publishers')
+@ApiBearerAuth()
+@ApiUnauthorizedResponse({
+  type: ApiErrorDto,
+  description: 'Требуется активная сессия',
+})
+@ApiInternalServerErrorResponse({
+  type: ApiErrorDto,
+  description: 'Ошибка сервера',
+})
 @Controller('publishers')
 export class PublishersController {
-  constructor(private readonly publishersService: PublishersService) {}
+  constructor(
+    private readonly publishersService: PublishersService,
+    private readonly createPublisher: CreatePublisherAction,
+    private readonly updatePublisher: UpdatePublisherAction,
+    private readonly deletePublisher: DeletePublisherAction,
+  ) {}
 
-  @Post()
-  @UseInterceptors(FileInterceptor('photo'))
-  @ApiConsumes('multipart/form-data')
+  @Get()
   @ApiOperation({
-    summary: 'Создать нового издателя',
-    description:
-      'Создает издателя в справочнике с возможностью загрузки логотипа',
+    summary: 'Получить список издателей или найти по названию',
+    description: 'Доступно GUEST, USER и ADMIN.',
   })
-  @ApiResponse({
-    status: 201,
-    description: 'Издатель создан',
-    type: Publisher,
+  @ApiOkResponse({ type: [PublisherDto] })
+  @ApiUnprocessableEntityResponse({
+    type: ApiErrorDto,
+    description: 'Недопустимые параметры запроса',
   })
-  @ApiResponse({
-    status: 422,
-    description: 'Ошибка валидации данных издателя',
-  })
-  @ApiBody({ type: CreatePublisherDto })
-  create(
-    @Body() createPublisherDto: CreatePublisherDto,
-    @UploadedFile() photo?: Express.Multer.File,
-  ): Promise<Publisher> {
-    return this.publishersService.create(createPublisherDto, photo);
+  findAll(@Query() query: ListPublishersQueryDto): Promise<PublisherDto[]> {
+    return this.publishersService.findAll(query);
   }
 
   @Get('stats')
   @ApiOperation({
     summary: 'Получить статистику издателей',
-    description: 'Возвращает общую статистику по издателям',
+    description: 'Доступно GUEST, USER и ADMIN.',
   })
-  @ApiResponse({
-    status: 200,
-    description: 'Статистика издателей',
-    schema: {
-      type: 'object',
-      properties: {
-        total: { type: 'number', description: 'Общее количество издателей' },
-      },
-    },
-  })
-  getStats(): Promise<{ total: number }> {
+  @ApiOkResponse({ type: PublisherStatsDto })
+  getStats(): Promise<PublisherStatsDto> {
     return this.publishersService.getStats();
-  }
-
-  @Get('search')
-  @ApiOperation({
-    summary: 'Поиск издателей по имени',
-    description: 'Ищет издателей по названию',
-  })
-  @ApiResponse({
-    status: 200,
-    description: 'Результаты поиска',
-    type: [Publisher],
-  })
-  @ApiQuery({
-    name: 'q',
-    description: 'Поисковый запрос',
-    required: true,
-  })
-  searchByName(@Query('q') query: string): Promise<Publisher[]> {
-    return this.publishersService.searchByName(query);
-  }
-
-  @Get()
-  @ApiOperation({
-    summary: 'Получить список всех издателей',
-    description:
-      'Возвращает всех издателей из справочника с возможностью сортировки',
-  })
-  @ApiResponse({
-    status: 200,
-    description: 'Список издателей',
-    type: [Publisher],
-  })
-  @ApiQuery({
-    name: 'sortBy',
-    description: 'Поле сортировки',
-    required: false,
-    enum: ['fullName', 'createdAt'],
-  })
-  @ApiQuery({
-    name: 'sortOrder',
-    description: 'Порядок сортировки',
-    required: false,
-    enum: ['ASC', 'DESC'],
-  })
-  @ApiQuery({
-    name: 'limit',
-    description: 'Ограничение количества результатов',
-    required: false,
-    type: Number,
-  })
-  findAll(
-    @Query('sortBy') sortBy?: string,
-    @Query('sortOrder') sortOrder?: 'ASC' | 'DESC',
-    @Query('limit') limit?: string,
-  ): Promise<Publisher[]> {
-    return this.publishersService.findAll(sortBy, sortOrder, limit);
   }
 
   @Get(':id')
   @ApiOperation({
-    summary: 'Получить издателя по ID',
-    description:
-      'Возвращает конкретного издателя из справочника вместе со связанными играми',
+    summary: 'Получить издателя с играми по ID',
+    description: 'Доступно GUEST, USER и ADMIN.',
   })
-  @ApiParam({
-    name: 'id',
-    description: 'ID издателя',
-    example: '550e8400-e29b-41d4-a716-446655440001',
-  })
-  @ApiResponse({
-    status: 200,
-    description: 'Информация об издателе со списком связанных игр',
-    type: Publisher,
-  })
-  @ApiResponse({
-    status: 404,
-    description: 'Издатель не найден',
-  })
-  async findOne(@Param('id') id: string): Promise<Publisher> {
+  @ApiOkResponse({ type: PublisherDetailsDto })
+  @ApiNotFoundResponse({ type: ApiErrorDto, description: 'Издатель не найден' })
+  findOne(@Param() { id }: PublisherIdParamsDto): Promise<PublisherDetailsDto> {
     return this.publishersService.findOne(id);
   }
 
-  @Put(':id')
-  @UseInterceptors(FileInterceptor('photo'))
-  @ApiConsumes('multipart/form-data')
+  @Post()
+  @UseGuards(adminOnlyGuard, jsonOnlyGuard)
+  @ApiOperation({
+    summary: 'Создать издателя',
+    description: 'ADMIN может указать ID собственной загрузки из POST /files.',
+  })
+  @ApiCreatedResponse({ type: PublisherDetailsDto })
+  @ApiBadRequestResponse({
+    type: ApiErrorDto,
+    description: 'Некорректное тело запроса',
+  })
+  @ApiForbiddenResponse({
+    type: ApiErrorDto,
+    description: 'Требуются права администратора',
+  })
+  @ApiUnsupportedMediaTypeResponse({
+    type: ApiErrorDto,
+    description: 'Ожидается application/json',
+  })
+  @ApiUnprocessableEntityResponse({
+    type: ApiErrorDto,
+    description: 'Недопустимые поля издателя, включая photoId',
+  })
+  async create(
+    @Req() request: RequestWithUser,
+    @Body() dto: CreatePublisherDto,
+  ): Promise<PublisherDetailsDto> {
+    const result = await this.createPublisher.execute(request.user.id, dto);
+    if (result.status !== 'error') return result.details;
+
+    if (result.details.code === 'photo_unavailable') {
+      throw new UnprocessableEntityException({
+        violations: { photoId: result.message },
+      });
+    }
+    throw new InternalServerErrorException('Internal server error');
+  }
+
+  @Patch(':id')
+  @UseGuards(adminOnlyGuard, jsonOnlyGuard)
   @ApiOperation({
     summary: 'Обновить издателя',
     description:
-      'Обновляет издателя в справочнике с возможностью замены логотипа',
+      'ADMIN может обновить отдельные поля. Пропущенные поля сохраняются. Значение null очищает comment или снимает логотип по photoId. Для замены логотипа передайте ID собственной загрузки из POST /files. Каждый успешный PATCH обновляет updatedAt, в том числе при передаче прежних значений или пустого объекта {}.',
   })
-  @ApiParam({
-    name: 'id',
-    description: 'ID издателя',
+  @ApiOkResponse({ type: PublisherDetailsDto })
+  @ApiBadRequestResponse({
+    type: ApiErrorDto,
+    description: 'Некорректное тело запроса',
   })
-  @ApiResponse({
-    status: 200,
-    description: 'Издатель обновлен',
-    type: Publisher,
+  @ApiForbiddenResponse({
+    type: ApiErrorDto,
+    description: 'Требуются права администратора',
   })
-  @ApiResponse({
-    status: 404,
-    description: 'Издатель не найден',
+  @ApiNotFoundResponse({ type: ApiErrorDto, description: 'Издатель не найден' })
+  @ApiUnsupportedMediaTypeResponse({
+    type: ApiErrorDto,
+    description: 'Ожидается application/json',
   })
-  @ApiResponse({
-    status: 422,
-    description: 'Ошибка валидации данных издателя',
+  @ApiUnprocessableEntityResponse({
+    type: ApiErrorDto,
+    description: 'Недопустимые поля издателя, включая photoId',
   })
-  @ApiBody({ type: UpdatePublisherDto })
-  update(
-    @Param('id') id: string,
-    @Body() updatePublisherDto: UpdatePublisherDto,
-    @UploadedFile() photo?: Express.Multer.File,
-  ): Promise<Publisher> {
-    return this.publishersService.update(id, updatePublisherDto, photo);
+  async update(
+    @Req() request: RequestWithUser,
+    @Param() { id }: PublisherIdParamsDto,
+    @Body() dto: UpdatePublisherDto,
+  ): Promise<PublisherDetailsDto> {
+    const result = await this.updatePublisher.execute(
+      { ownerId: request.user.id, publisherId: id },
+      dto,
+    );
+    if (result.status !== 'error') return result.details;
+
+    if (result.details.code === 'publisher_not_found') {
+      throw new NotFoundException(result.message);
+    }
+    if (result.details.code === 'photo_unavailable') {
+      throw new UnprocessableEntityException({
+        violations: { photoId: result.message },
+      });
+    }
+    throw new InternalServerErrorException('Internal server error');
   }
 
   @Delete(':id')
+  @UseGuards(adminOnlyGuard)
+  @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
     summary: 'Удалить издателя',
-    description: 'Удаляет издателя из справочника',
+    description: 'Только ADMIN. Связанные игры сохраняются.',
   })
-  @ApiParam({
-    name: 'id',
-    description: 'ID издателя',
+  @ApiNoContentResponse({ description: 'Издатель удалён' })
+  @ApiForbiddenResponse({
+    type: ApiErrorDto,
+    description: 'Требуются права администратора',
   })
-  @ApiResponse({
-    status: 200,
-    description: 'Издатель удален',
-  })
-  @ApiResponse({
-    status: 404,
-    description: 'Издатель не найден',
-  })
-  async remove(@Param('id') id: string): Promise<void> {
-    return this.publishersService.remove(id);
+  @ApiNotFoundResponse({ type: ApiErrorDto, description: 'Издатель не найден' })
+  async remove(@Param() { id }: PublisherIdParamsDto): Promise<void> {
+    const result = await this.deletePublisher.execute(id);
+    if (result.status === 'error') {
+      if (result.details.code === 'publisher_not_found') {
+        throw new NotFoundException(result.message);
+      }
+      throw new InternalServerErrorException('Internal server error');
+    }
   }
 }
