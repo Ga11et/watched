@@ -19,5 +19,6 @@ import { Director } from './entities/director.entity';
     UpdateDirectorAction,
     DeleteDirectorAction,
   ],
+  exports: [DirectorsService],
 })
 export class DirectorsModule {}

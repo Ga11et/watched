@@ -38,6 +38,22 @@ export class DirectorsRepository {
     return this.directors.findOneBy({ id });
   }
 
+  async allExistForUpdate(
+    ids: readonly string[],
+    manager: EntityManager,
+  ): Promise<boolean> {
+    if (!ids.length) return true;
+    // FOR KEY SHARE не даёт удалить режиссёра до сохранения связи.
+    const directors = await manager
+      .createQueryBuilder(Director, 'director')
+      .select('director.id', 'id')
+      .where('director.id IN (:...ids)', { ids })
+      .orderBy('director.id')
+      .setLock('for_key_share')
+      .getRawMany<{ id: string }>();
+    return directors.length === ids.length;
+  }
+
   findByIdForUpdate(
     id: string,
     manager: EntityManager,

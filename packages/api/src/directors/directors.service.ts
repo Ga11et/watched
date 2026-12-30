@@ -59,6 +59,13 @@ export class DirectorsService {
     return this.directors.findByIdForUpdate(id, manager);
   }
 
+  allExistForUpdate(
+    ids: readonly string[],
+    manager: EntityManager,
+  ): Promise<boolean> {
+    return this.directors.allExistForUpdate(ids, manager);
+  }
+
   async save(director: Director, manager: EntityManager): Promise<DirectorDto> {
     return this.toDirectorDto(await this.directors.save(director, manager));
   }

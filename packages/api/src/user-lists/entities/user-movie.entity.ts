@@ -9,6 +9,7 @@ import {
   Unique,
 } from 'typeorm';
 import { ApiHideProperty, ApiProperty } from '@nestjs/swagger';
+import { UserListMovieDto } from '../../movies/dto/response/user-list-movie.dto';
 import { Movie } from '../../movies/entities/movie.entity';
 
 @Entity({ name: 'user_movies' })
@@ -26,7 +27,7 @@ export class UserMovie {
   @Column({ type: 'uuid' })
   movieId: string;
 
-  @ApiProperty({ type: () => Movie })
+  @ApiProperty({ type: () => UserListMovieDto })
   @ManyToOne(() => Movie, {
     nullable: false,
     onDelete: 'RESTRICT',

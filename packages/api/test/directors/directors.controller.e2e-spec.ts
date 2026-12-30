@@ -596,7 +596,7 @@ describe('DirectorsController (e2e)', () => {
 
     it('описывает режиссёров фильма отдельной схемой MovieDirectorDto', () => {
       const schemas = document.components?.schemas;
-      expect(schemas?.Movie).toHaveProperty(
+      expect(schemas?.MovieDto).toHaveProperty(
         'properties.directors',
         expect.objectContaining({
           type: 'array',
