@@ -54,12 +54,8 @@ export class AuthorsService {
 
   async findOne(id: string): Promise<AuthorDto> {
     const author = isUuid(id) ? await this.authors.findById(id) : null;
-    return this.toAuthorDto(this.requireAuthor(id, author));
-  }
-
-  private requireAuthor(id: string, author: Author | null): Author {
     if (!author) throw new NotFoundException(`Автор с ID ${id} не найден`);
-    return author;
+    return this.toAuthorDto(author);
   }
 
   private async requireAuthorForUpdate(
@@ -69,7 +65,8 @@ export class AuthorsService {
     const author = isUuid(id)
       ? await this.authors.findByForUpdate(id, manager)
       : null;
-    return this.requireAuthor(id, author);
+    if (!author) throw new NotFoundException(`Автор с ID ${id} не найден`);
+    return author;
   }
 
   create(dto: CreateAuthorDto): Author {
