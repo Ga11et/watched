@@ -48,8 +48,12 @@ describe('FilesController (e2e)', () => {
       await request(api.server).post('/files').expect(401);
     });
 
-    it('отказывает гостю до проверки содержимого запроса', async () => {
-      await upload('guest').send({}).expect(403);
+    it('отказывает гостю даже при корректной форме загрузки', async () => {
+      await upload('guest').attach('file', PNG_IMAGE, 'photo.png').expect(403, {
+        status: 403,
+        message: 'Access denied',
+        violations: {},
+      });
     });
 
     it.each(['user', 'admin'] as const)(
@@ -71,9 +75,18 @@ describe('FilesController (e2e)', () => {
       },
     );
 
-    it('отклоняет JSON на маршруте загрузки', async () => {
-      await upload().send({ file: 'photo.png' }).expect(415);
-    });
+    it.each([
+      { role: 'guest', status: 403, message: 'Access denied' },
+      { role: 'user', status: 415, message: 'Ожидается multipart/form-data' },
+      { role: 'admin', status: 415, message: 'Ожидается multipart/form-data' },
+    ] as const)(
+      'отклоняет JSON от $role со статусом $status',
+      async ({ role, status, message }) => {
+        await upload(role)
+          .send({ file: 'photo.png' })
+          .expect(status, { status, message, violations: {} });
+      },
+    );
 
     it('отклоняет второй файл', async () => {
       await upload()

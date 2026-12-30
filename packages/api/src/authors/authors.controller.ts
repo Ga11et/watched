@@ -1,204 +1,208 @@
 import {
-  Controller,
-  Get,
-  Post,
   Body,
-  Param,
-  Put,
+  Controller,
   Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  InternalServerErrorException,
+  NotFoundException,
+  Param,
+  Patch,
+  Post,
   Query,
-  UseInterceptors,
-  UploadedFile,
+  Req,
+  UnprocessableEntityException,
+  UseGuards,
 } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
 import {
-  ApiTags,
+  ApiBadRequestResponse,
+  ApiBearerAuth,
+  ApiCreatedResponse,
+  ApiForbiddenResponse,
+  ApiInternalServerErrorResponse,
+  ApiNoContentResponse,
+  ApiNotFoundResponse,
+  ApiOkResponse,
   ApiOperation,
-  ApiResponse,
-  ApiParam,
-  ApiBody,
-  ApiConsumes,
-  ApiQuery,
+  ApiTags,
+  ApiUnauthorizedResponse,
+  ApiUnprocessableEntityResponse,
+  ApiUnsupportedMediaTypeResponse,
 } from '@nestjs/swagger';
+import type { RequestWithUser } from '../auth/auth.types';
+import { ApiErrorDto } from '../common/dto/response/api-error.dto';
+import { CreateAuthorAction } from './actions/create-author.action';
+import { DeleteAuthorAction } from './actions/delete-author.action';
+import { UpdateAuthorAction } from './actions/update-author.action';
+import { adminOnlyGuard, jsonOnlyGuard } from './authors.guards';
 import { AuthorsService } from './authors.service';
-import { Author } from './entities/author.entity';
-import { CreateAuthorDto } from './dto/create-author.dto';
-import { UpdateAuthorDto } from './dto/update-author.dto';
+import { CreateAuthorDto } from './dto/body/create-author.dto';
+import { UpdateAuthorDto } from './dto/body/update-author.dto';
+import { AuthorIdParamsDto } from './dto/params/author-id-params.dto';
+import { ListAuthorsQueryDto } from './dto/query/list-authors-query.dto';
+import { AuthorDto } from './dto/response/author.dto';
+import { AuthorStatsDto } from './dto/response/author-stats.dto';
 
 @ApiTags('authors')
+@ApiBearerAuth()
+@ApiUnauthorizedResponse({
+  type: ApiErrorDto,
+  description: 'Требуется активная сессия',
+})
+@ApiInternalServerErrorResponse({
+  type: ApiErrorDto,
+  description: 'Ошибка сервера',
+})
 @Controller('authors')
 export class AuthorsController {
-  constructor(private readonly authorsService: AuthorsService) {}
+  constructor(
+    private readonly authorsService: AuthorsService,
+    private readonly createAuthor: CreateAuthorAction,
+    private readonly updateAuthor: UpdateAuthorAction,
+    private readonly deleteAuthor: DeleteAuthorAction,
+  ) {}
 
-  @Post()
-  @UseInterceptors(FileInterceptor('photo'))
-  @ApiConsumes('multipart/form-data')
+  @Get()
   @ApiOperation({
-    summary: 'Создать нового автора',
-    description:
-      'Создает автора в справочнике с возможностью загрузки фотографии',
+    summary: 'Получить список авторов или найти по имени',
+    description: 'Доступно GUEST, USER и ADMIN.',
   })
-  @ApiResponse({
-    status: 201,
-    description: 'Автор создан',
-    type: Author,
+  @ApiOkResponse({ type: [AuthorDto] })
+  @ApiUnprocessableEntityResponse({
+    type: ApiErrorDto,
+    description: 'Недопустимые параметры запроса',
   })
-  @ApiBody({ type: CreateAuthorDto })
-  create(
-    @Body() createAuthorDto: CreateAuthorDto,
-    @UploadedFile() photo?: Express.Multer.File,
-  ): Promise<Author> {
-    return this.authorsService.create(createAuthorDto, photo);
+  findAll(@Query() query: ListAuthorsQueryDto): Promise<AuthorDto[]> {
+    return this.authorsService.findAll(query);
   }
 
   @Get('stats')
   @ApiOperation({
     summary: 'Получить статистику авторов',
-    description: 'Возвращает общую статистику по авторам',
+    description: 'Доступно GUEST, USER и ADMIN.',
   })
-  @ApiResponse({
-    status: 200,
-    description: 'Статистика авторов',
-    schema: {
-      type: 'object',
-      properties: {
-        total: { type: 'number', description: 'Общее количество авторов' },
-      },
-    },
-  })
-  getStats(): Promise<{
-    total: number;
-  }> {
+  @ApiOkResponse({ type: AuthorStatsDto })
+  getStats(): Promise<AuthorStatsDto> {
     return this.authorsService.getStats();
-  }
-
-  @Get('search')
-  @ApiOperation({
-    summary: 'Поиск авторов по имени',
-    description: 'Ищет авторов по полному имени',
-  })
-  @ApiResponse({
-    status: 200,
-    description: 'Результаты поиска',
-    type: [Author],
-  })
-  @ApiQuery({
-    name: 'q',
-    description: 'Поисковый запрос',
-    required: true,
-  })
-  searchByName(@Query('q') query: string): Promise<Author[]> {
-    return this.authorsService.searchByName(query);
-  }
-
-  @Get()
-  @ApiOperation({
-    summary: 'Получить список всех авторов',
-    description:
-      'Возвращает всех авторов из справочника с возможностью сортировки',
-  })
-  @ApiResponse({
-    status: 200,
-    description: 'Список авторов',
-    type: [Author],
-  })
-  @ApiQuery({
-    name: 'sortBy',
-    description: 'Поле сортировки',
-    required: false,
-    enum: ['fullName', 'createdAt'],
-  })
-  @ApiQuery({
-    name: 'sortOrder',
-    description: 'Порядок сортировки',
-    required: false,
-    enum: ['ASC', 'DESC'],
-  })
-  @ApiQuery({
-    name: 'limit',
-    description: 'Ограничение количества результатов',
-    required: false,
-    type: Number,
-  })
-  findAll(
-    @Query('sortBy') sortBy?: string,
-    @Query('sortOrder') sortOrder?: 'ASC' | 'DESC',
-    @Query('limit') limit?: string,
-  ): Promise<Author[]> {
-    return this.authorsService.findAll(sortBy, sortOrder, limit);
   }
 
   @Get(':id')
   @ApiOperation({
     summary: 'Получить автора по ID',
-    description: 'Возвращает конкретного автора из справочника',
+    description: 'Доступно GUEST, USER и ADMIN.',
   })
-  @ApiParam({
-    name: 'id',
-    description: 'ID автора',
-    example: '550e8400-e29b-41d4-a716-446655440001',
-  })
-  @ApiResponse({
-    status: 200,
-    description: 'Информация об авторе',
-    type: Author,
-  })
-  @ApiResponse({
-    status: 404,
-    description: 'Автор не найден',
-  })
-  async findOne(@Param('id') id: string): Promise<Author> {
+  @ApiOkResponse({ type: AuthorDto })
+  @ApiNotFoundResponse({ type: ApiErrorDto, description: 'Автор не найден' })
+  findOne(@Param() { id }: AuthorIdParamsDto): Promise<AuthorDto> {
     return this.authorsService.findOne(id);
   }
 
-  @Put(':id')
-  @UseInterceptors(FileInterceptor('photo'))
-  @ApiConsumes('multipart/form-data')
+  @Post()
+  @UseGuards(adminOnlyGuard, jsonOnlyGuard)
+  @ApiOperation({
+    summary: 'Создать автора',
+    description: 'ADMIN может указать ID собственной загрузки из POST /files.',
+  })
+  @ApiCreatedResponse({ type: AuthorDto })
+  @ApiBadRequestResponse({
+    type: ApiErrorDto,
+    description: 'Некорректное тело запроса',
+  })
+  @ApiForbiddenResponse({
+    type: ApiErrorDto,
+    description: 'Требуются права администратора',
+  })
+  @ApiUnsupportedMediaTypeResponse({
+    type: ApiErrorDto,
+    description: 'Ожидается application/json',
+  })
+  @ApiUnprocessableEntityResponse({
+    type: ApiErrorDto,
+    description: 'Недопустимые поля автора, включая photoId',
+  })
+  async create(
+    @Req() request: RequestWithUser,
+    @Body() dto: CreateAuthorDto,
+  ): Promise<AuthorDto> {
+    const result = await this.createAuthor.execute(request.user.id, dto);
+    if (result.status !== 'error') return result.details;
+
+    if (result.details.code === 'photo_unavailable') {
+      throw new UnprocessableEntityException({
+        violations: { photoId: result.message },
+      });
+    }
+    throw new InternalServerErrorException('Internal server error');
+  }
+
+  @Patch(':id')
+  @UseGuards(adminOnlyGuard, jsonOnlyGuard)
   @ApiOperation({
     summary: 'Обновить автора',
     description:
-      'Обновляет автора в справочнике с возможностью замены фотографии',
+      'ADMIN может обновить отдельные поля. Пропущенные поля сохраняются. Значение null очищает comment или снимает фотографию по photoId. Для замены фото передайте ID собственной загрузки из POST /files. Каждый успешный PATCH обновляет updatedAt, в том числе при передаче прежних значений или пустого объекта {}.',
   })
-  @ApiParam({
-    name: 'id',
-    description: 'ID автора',
+  @ApiOkResponse({ type: AuthorDto })
+  @ApiBadRequestResponse({
+    type: ApiErrorDto,
+    description: 'Некорректное тело запроса',
   })
-  @ApiResponse({
-    status: 200,
-    description: 'Автор обновлен',
-    type: Author,
+  @ApiForbiddenResponse({
+    type: ApiErrorDto,
+    description: 'Требуются права администратора',
   })
-  @ApiResponse({
-    status: 404,
-    description: 'Автор не найден',
+  @ApiNotFoundResponse({ type: ApiErrorDto, description: 'Автор не найден' })
+  @ApiUnsupportedMediaTypeResponse({
+    type: ApiErrorDto,
+    description: 'Ожидается application/json',
   })
-  @ApiBody({ type: UpdateAuthorDto })
-  update(
-    @Param('id') id: string,
-    @Body() updateAuthorDto: UpdateAuthorDto,
-    @UploadedFile() photo?: Express.Multer.File,
-  ): Promise<Author> {
-    return this.authorsService.update(id, updateAuthorDto, photo);
+  @ApiUnprocessableEntityResponse({
+    type: ApiErrorDto,
+    description: 'Недопустимые поля автора, включая photoId',
+  })
+  async update(
+    @Req() request: RequestWithUser,
+    @Param() { id }: AuthorIdParamsDto,
+    @Body() dto: UpdateAuthorDto,
+  ): Promise<AuthorDto> {
+    const result = await this.updateAuthor.execute(
+      { ownerId: request.user.id, authorId: id },
+      dto,
+    );
+    if (result.status !== 'error') return result.details;
+
+    if (result.details.code === 'author_not_found') {
+      throw new NotFoundException(result.message);
+    }
+    if (result.details.code === 'photo_unavailable') {
+      throw new UnprocessableEntityException({
+        violations: { photoId: result.message },
+      });
+    }
+    throw new InternalServerErrorException('Internal server error');
   }
 
   @Delete(':id')
+  @UseGuards(adminOnlyGuard)
+  @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
     summary: 'Удалить автора',
-    description: 'Удаляет автора из справочника',
+    description: 'Только ADMIN. Связанные книги сохраняются.',
   })
-  @ApiParam({
-    name: 'id',
-    description: 'ID автора',
+  @ApiNoContentResponse({ description: 'Автор удалён' })
+  @ApiForbiddenResponse({
+    type: ApiErrorDto,
+    description: 'Требуются права администратора',
   })
-  @ApiResponse({
-    status: 200,
-    description: 'Автор удален',
-  })
-  @ApiResponse({
-    status: 404,
-    description: 'Автор не найден',
-  })
-  async remove(@Param('id') id: string): Promise<void> {
-    return this.authorsService.remove(id);
+  @ApiNotFoundResponse({ type: ApiErrorDto, description: 'Автор не найден' })
+  async remove(@Param() { id }: AuthorIdParamsDto): Promise<void> {
+    const result = await this.deleteAuthor.execute(id);
+    if (result.status === 'error') {
+      if (result.details.code === 'author_not_found') {
+        throw new NotFoundException(result.message);
+      }
+      throw new InternalServerErrorException('Internal server error');
+    }
   }
 }
