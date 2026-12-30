@@ -365,7 +365,6 @@ describe('MoviesController (e2e)', () => {
     });
   });
 
-  // Фильтр ошибок берёт ключ нарушения из первого слова сообщения class-validator.
   const unknownFields = [
     { field: 'directorId', value: () => joel.id },
     { field: 'rating', value: () => 90 },
@@ -377,7 +376,7 @@ describe('MoviesController (e2e)', () => {
     ...unknownFields.map(({ field, value }) => ({
       reason: `лишнее поле ${field}`,
       data: () => ({ [field]: value() }),
-      error: violation('property', `property ${field} should not exist`),
+      error: violation(field, `property ${field} should not exist`),
     })),
     {
       reason: 'нестроковое название',
@@ -392,12 +391,18 @@ describe('MoviesController (e2e)', () => {
     {
       reason: 'неверный UUID режиссёра',
       data: () => ({ directorIds: ['not-a-uuid'] }),
-      error: violation('each', 'each value in directorIds must be a UUID'),
+      error: violation(
+        'directorIds',
+        'each value in directorIds must be a UUID',
+      ),
     },
     {
       reason: 'дублирование режиссёра',
       data: () => ({ directorIds: [joel.id, joel.id] }),
-      error: violation('All', "All directorIds's elements must be unique"),
+      error: violation(
+        'directorIds',
+        "All directorIds's elements must be unique",
+      ),
     },
     {
       reason: 'ссылку на отсутствующего режиссёра среди существующих',
@@ -441,6 +446,28 @@ describe('MoviesController (e2e)', () => {
         ).not.toContain(title);
       },
     );
+
+    it('возвращает оба лишних поля под их именами', async () => {
+      await post()
+        .send({ title: 'Премьера', extra: 1, other: 2 })
+        .expect(422, {
+          status: 422,
+          message: 'property extra should not exist',
+          violations: {
+            extra: 'property extra should not exist',
+            other: 'property other should not exist',
+          },
+        });
+    });
+
+    it('возвращает только первую ошибку для повторяющегося неверного UUID', async () => {
+      await post()
+        .send({ title: 'Премьера', directorIds: ['bad', 'bad'] })
+        .expect(
+          422,
+          violation('directorIds', 'each value in directorIds must be a UUID'),
+        );
+    });
 
     it('отказывает гостю до проверки обязательных полей', async () => {
       await request(api.server)

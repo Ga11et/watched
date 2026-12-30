@@ -98,6 +98,11 @@ const invalidId = {
   message: uuidError,
   violations: { id: uuidError },
 };
+const invalidGuid = {
+  status: 404,
+  message: uuidError,
+  violations: { guid: uuidError },
+};
 const denied = { status: 403, message: 'Access denied', violations: {} };
 const missingRecord = {
   status: 404,
@@ -145,26 +150,8 @@ function invalidDate(field: string) {
 
 const invalidComment = invalidField('comment', 'comment must be a string');
 
-// Для лишних полей, :guid и массива authorIds фильтр теряет имя параметра.
-// Проверяем текст нарушения, не закрепляя ошибочные ключи словаря.
-function violationMessages(
-  status: number,
-  message: string,
-  ...others: string[]
-) {
-  return (response: request.Response) => {
-    const { violations } = response.body as ApiError;
-    expect(response.body).toEqual({ status, message, violations });
-    expect(violations).toBeInstanceOf(Object);
-    expect(Array.isArray(violations)).toBe(false);
-    expect(Object.values(violations).sort()).toEqual(
-      [message, ...others].sort(),
-    );
-  };
-}
-
-function forbiddenField(field: string) {
-  return violationMessages(422, `property ${field} should not exist`);
+function forbiddenField(field: string): ApiError {
+  return invalidField(field, `property ${field} should not exist`);
 }
 
 const catalogDates = {
@@ -767,9 +754,7 @@ describe('UserListsController (e2e)', () => {
       });
 
       it('отклоняет некорректный GUID с 404', async () => {
-        await byGuid('not-a-guid')
-          .expect(404)
-          .expect(violationMessages(404, uuidError));
+        await byGuid('not-a-guid').expect(404, invalidGuid);
       });
     });
   }
@@ -956,8 +941,7 @@ describe('UserListsController (e2e)', () => {
         await post()
           .auth(actors[role].token, { type: 'bearer' })
           .send({ ...validFields, userId: empty.id })
-          .expect(422)
-          .expect(forbiddenField('userId'));
+          .expect(422, forbiddenField('userId'));
         await noAdditions();
       },
     );
@@ -1151,17 +1135,16 @@ describe('UserListsController (e2e)', () => {
     it('отклоняет передачу bookId вместе с названием', async () => {
       await add(empty)
         .send({ title: catalog.main.book.title, bookId: catalog.main.book.id })
-        .expect(422)
-        .expect(forbiddenField('bookId'));
+        .expect(422, forbiddenField('bookId'));
       await currentList('books', empty, []);
     });
 
     it('отклоняет неверный UUID в authorIds', async () => {
       await add(empty)
         .send({ title: 'Ошибка формата автора', authorIds: ['bad'] })
-        .expect(422)
         .expect(
-          violationMessages(422, 'each value in authorIds must be a UUID'),
+          422,
+          invalidField('authorIds', 'each value in authorIds must be a UUID'),
         );
       await currentList('books', empty, []);
     });
@@ -1170,9 +1153,9 @@ describe('UserListsController (e2e)', () => {
       const id = catalog.coauthor.id;
       await add(empty)
         .send({ title: 'Повтор автора', authorIds: [id, id] })
-        .expect(422)
         .expect(
-          violationMessages(422, "All authorIds's elements must be unique"),
+          422,
+          invalidField('authorIds', "All authorIds's elements must be unique"),
         );
       await currentList('books', empty, []);
     });
@@ -1356,28 +1339,26 @@ describe('UserListsController (e2e)', () => {
     });
 
     it('отклоняет массив названий вместо объекта', async () => {
-      await add(empty, ['Movie A'])
-        .expect(422)
-        .expect(
-          violationMessages(
-            422,
-            'property 0 should not exist',
-            badTitle.message,
-          ),
-        );
+      await add(empty, ['Movie A']).expect(422, {
+        status: 422,
+        message: 'property 0 should not exist',
+        violations: {
+          0: 'property 0 should not exist',
+          title: badTitle.message,
+        },
+      });
       await noMovieAdded();
     });
 
     it('не принимает movieId вместо названия', async () => {
-      await add(empty, { movieId: catalog.main.movie.id })
-        .expect(422)
-        .expect(
-          violationMessages(
-            422,
-            'property movieId should not exist',
-            badTitle.message,
-          ),
-        );
+      await add(empty, { movieId: catalog.main.movie.id }).expect(422, {
+        status: 422,
+        message: 'property movieId should not exist',
+        violations: {
+          movieId: 'property movieId should not exist',
+          title: badTitle.message,
+        },
+      });
       await noMovieAdded();
     });
 
@@ -1392,9 +1373,10 @@ describe('UserListsController (e2e)', () => {
     ])(
       'отклоняет лишнее поле $field рядом с точным названием',
       async ({ field, value }) => {
-        await add(empty, { title: catalog.main.movie.title, [field]: value() })
-          .expect(422)
-          .expect(forbiddenField(field));
+        await add(empty, {
+          title: catalog.main.movie.title,
+          [field]: value(),
+        }).expect(422, forbiddenField(field));
         await noMovieAdded();
       },
     );
@@ -1622,9 +1604,7 @@ describe('UserListsController (e2e)', () => {
           await put(rejected.current[list].id, rejected.owner, {
             [field]: value,
             rating: 50,
-          })
-            .expect(422)
-            .expect(forbiddenField(field));
+          }).expect(422, forbiddenField(field));
           await unchanged(list, rejected);
         },
       );
@@ -1632,9 +1612,7 @@ describe('UserListsController (e2e)', () => {
       it('отклоняет смену владельца даже для ADMIN', async () => {
         await put(rejected.current[list].id, actors.admin, {
           userId: actors.admin.id,
-        })
-          .expect(422)
-          .expect(forbiddenField('userId'));
+        }).expect(422, forbiddenField('userId'));
         await unchanged(list, rejected);
       });
 
@@ -1953,8 +1931,7 @@ describe('UserListsController (e2e)', () => {
       it('отклоняет некорректный GUID с 404', async () => {
         await request(api.server)
           .get(`/user/not-a-guid/${name}`)
-          .expect(404)
-          .expect(violationMessages(404, uuidError));
+          .expect(404, invalidGuid);
       });
     });
   }

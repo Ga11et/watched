@@ -68,22 +68,22 @@ const invalidFields = [
   {
     reason: 'неизвестное поле',
     fields: { extra: true },
-    error: invalid('property', 'property extra should not exist'),
+    error: invalid('extra', 'property extra should not exist'),
   },
   {
     reason: 'идентификатор в теле запроса',
     fields: { id: MISSING_ID },
-    error: invalid('property', 'property id should not exist'),
+    error: invalid('id', 'property id should not exist'),
   },
   {
     reason: 'путь к логотипу вместо файла',
     fields: { photo: '/uploads/publishers/logo.png' },
-    error: invalid('property', 'property photo should not exist'),
+    error: invalid('photo', 'property photo should not exist'),
   },
   {
     reason: 'передачу связей с играми в теле издателя',
     fields: { games: [] },
-    error: invalid('property', 'property games should not exist'),
+    error: invalid('games', 'property games should not exist'),
   },
 ];
 

@@ -94,12 +94,12 @@ const invalidFields = [
   {
     reason: 'переданный клиентом ID',
     fields: { id: MISSING_ID },
-    error: fieldError('property', 'property id should not exist'),
+    error: fieldError('id', 'property id should not exist'),
   },
   {
     reason: 'неизвестное поле genre',
     fields: { genre: 'Драма' },
-    error: fieldError('property', 'property genre should not exist'),
+    error: fieldError('genre', 'property genre should not exist'),
   },
   {
     reason: 'нестроковые страну и комментарий',

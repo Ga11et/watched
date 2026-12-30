@@ -10,6 +10,7 @@ import {
   NotFoundException,
   Query,
   ParseBoolPipe,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -121,7 +122,14 @@ export class UsersController {
     @Query('role') role?: UserRole,
     @Query(
       'isActive',
-      new ParseBoolPipe({ optional: true, errorHttpStatusCode: 422 }),
+      new ParseBoolPipe({
+        optional: true,
+        exceptionFactory: (message) =>
+          new UnprocessableEntityException({
+            message,
+            violations: { isActive: message },
+          }),
+      }),
     )
     isActive?: boolean | string,
   ): Promise<UserDto[]> {

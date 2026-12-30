@@ -4,7 +4,7 @@ import {
   Delete,
   ForbiddenException,
   Get,
-  HttpStatus,
+  NotFoundException,
   Param,
   ParseUUIDPipe,
   Post,
@@ -41,9 +41,15 @@ import { UpdateUserSeriesDto } from './dto/update-user-series.dto';
 import { UserListsService } from './user-lists.service';
 import { FileInterceptor } from '@nestjs/platform-express';
 
-const resourceIdPipe = new ParseUUIDPipe({
-  errorHttpStatusCode: HttpStatus.NOT_FOUND,
-});
+function uuidParamPipe(field: 'id' | 'guid'): ParseUUIDPipe {
+  return new ParseUUIDPipe({
+    exceptionFactory: (message) =>
+      new NotFoundException({ message, violations: { [field]: message } }),
+  });
+}
+
+const resourceIdPipe = uuidParamPipe('id');
+const guidPipe = uuidParamPipe('guid');
 
 interface AuthenticatedRequest {
   user?: AuthUser;
@@ -485,7 +491,7 @@ export class UserListsController {
   @ApiOperation({ summary: 'Получить книги пользователя по GUID' })
   @ApiParam({ name: 'guid', format: 'uuid' })
   @ApiResponse({ status: 200, type: [UserBook] })
-  getUserBooksByGuid(@Param('guid', resourceIdPipe) guid: string) {
+  getUserBooksByGuid(@Param('guid', guidPipe) guid: string) {
     return this.userListsService.getUserBooksByGuid(guid);
   }
 
@@ -493,7 +499,7 @@ export class UserListsController {
   @ApiOperation({ summary: 'Получить фильмы пользователя по GUID' })
   @ApiParam({ name: 'guid', format: 'uuid' })
   @ApiResponse({ status: 200, type: [UserMovie] })
-  getUserMoviesByGuid(@Param('guid', resourceIdPipe) guid: string) {
+  getUserMoviesByGuid(@Param('guid', guidPipe) guid: string) {
     return this.userListsService.getUserMoviesByGuid(guid);
   }
 
@@ -501,7 +507,7 @@ export class UserListsController {
   @ApiOperation({ summary: 'Получить сериалы пользователя по GUID' })
   @ApiParam({ name: 'guid', format: 'uuid' })
   @ApiResponse({ status: 200, type: [UserSeries] })
-  getUserSeriesByGuid(@Param('guid', resourceIdPipe) guid: string) {
+  getUserSeriesByGuid(@Param('guid', guidPipe) guid: string) {
     return this.userListsService.getUserSeriesByGuid(guid);
   }
 
@@ -509,7 +515,7 @@ export class UserListsController {
   @ApiOperation({ summary: 'Получить игры пользователя по GUID' })
   @ApiParam({ name: 'guid', format: 'uuid' })
   @ApiResponse({ status: 200, type: [UserGame] })
-  getUserGamesByGuid(@Param('guid', resourceIdPipe) guid: string) {
+  getUserGamesByGuid(@Param('guid', guidPipe) guid: string) {
     return this.userListsService.getUserGamesByGuid(guid);
   }
 
@@ -520,7 +526,7 @@ export class UserListsController {
     status: 200,
     schema: { type: 'array', items: { type: 'string' } },
   })
-  getUserAuthorsByGuid(@Param('guid', resourceIdPipe) guid: string): string[] {
+  getUserAuthorsByGuid(@Param('guid', guidPipe) guid: string): string[] {
     void guid;
     return [];
   }
@@ -532,9 +538,7 @@ export class UserListsController {
     status: 200,
     schema: { type: 'array', items: { type: 'string' } },
   })
-  getUserDirectorsByGuid(
-    @Param('guid', resourceIdPipe) guid: string,
-  ): string[] {
+  getUserDirectorsByGuid(@Param('guid', guidPipe) guid: string): string[] {
     void guid;
     return [];
   }

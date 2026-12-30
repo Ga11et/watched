@@ -71,7 +71,7 @@ function invalid(violations: Record<string, string>) {
 }
 
 function unexpectedField(field: string) {
-  return invalid({ property: `property ${field} should not exist` });
+  return invalid({ [field]: `property ${field} should not exist` });
 }
 
 const noIdentifier = invalid({
@@ -678,7 +678,9 @@ describe('UsersController (e2e)', () => {
       it(`возвращает ${role} 422 для неверного isActive`, async () => {
         await list(actors[role], { isActive: 'not-boolean' }).expect(
           422,
-          error(422, 'Validation failed (boolean string is expected)'),
+          invalid({
+            isActive: 'Validation failed (boolean string is expected)',
+          }),
         );
       });
     }

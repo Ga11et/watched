@@ -74,7 +74,6 @@ const invalidFields: Array<{
     fields: { comment: [] },
     error: invalid('comment', 'comment must be a string'),
   },
-  // Для неизвестных полей фильтр берёт первое слово сообщения валидатора.
   ...[
     { field: 'extra', value: true },
     { field: 'id', value: MISSING_ID },
@@ -83,7 +82,7 @@ const invalidFields: Array<{
   ].map(({ field, value }) => ({
     reason: `запись поля ${field} через JSON`,
     fields: { [field]: value },
-    error: invalid('property', `property ${field} should not exist`),
+    error: invalid(field, `property ${field} should not exist`),
   })),
 ];
 

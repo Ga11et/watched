@@ -8,7 +8,7 @@ import request from 'supertest';
 import type { App } from 'supertest/types';
 import { DataSource } from 'typeorm';
 import { AppModule } from '../../src/app.module';
-import { configureHttp } from '../../src/app.setup';
+import { configureHttp, httpOptions } from '../../src/app.setup';
 import { User, UserRole } from '../../src/users/entities/user.entity';
 import { createTestDatabase } from './database';
 
@@ -39,7 +39,10 @@ export async function startApi(): Promise<TestApi> {
       .overrideProvider(DataSource)
       .useValue(db)
       .compile();
-    const app = module.createNestApplication<INestApplication<App>>(adapter);
+    const app = module.createNestApplication<INestApplication<App>>(
+      adapter,
+      httpOptions,
+    );
     configureHttp(app);
     // Keep one listener per file, including for overlapping HTTP requests.
     await app.listen(0, '127.0.0.1');

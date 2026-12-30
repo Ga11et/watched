@@ -147,22 +147,22 @@ describe('AuthorsController (e2e)', () => {
     {
       reason: 'неизвестное поле',
       fields: { extra: 'лишнее' },
-      error: validation('property', 'property extra should not exist'),
+      error: validation('extra', 'property extra should not exist'),
     },
     {
       reason: 'переданный в теле идентификатор',
       fields: { id: MISSING_ID },
-      error: validation('property', 'property id should not exist'),
+      error: validation('id', 'property id should not exist'),
     },
     {
       reason: 'запись связи с книгой через books',
       fields: { books: [{ id: bookId }] },
-      error: validation('property', 'property books should not exist'),
+      error: validation('books', 'property books should not exist'),
     },
     {
       reason: 'путь к фотографии в JSON',
       fields: { photo: '/uploads/authors/other.png' },
-      error: validation('property', 'property photo should not exist'),
+      error: validation('photo', 'property photo should not exist'),
     },
   ];
   const invalidUpdates = [

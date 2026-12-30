@@ -469,7 +469,7 @@ describe('AuthController (e2e)', () => {
       });
 
       expectViolations(response, {
-        property: `property ${field} should not exist`,
+        [field]: `property ${field} should not exist`,
       });
     });
 
@@ -681,7 +681,7 @@ describe('AuthController (e2e)', () => {
       'отклоняет лишнее поле %s',
       async (field) => {
         expectViolations(await login({ ...credentials, [field]: 'extra' }), {
-          property: `property ${field} should not exist`,
+          [field]: `property ${field} should not exist`,
         });
       },
     );
