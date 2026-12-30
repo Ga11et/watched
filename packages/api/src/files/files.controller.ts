@@ -1,10 +1,7 @@
 import {
-  type CanActivate,
   Controller,
-  ForbiddenException,
   Post,
   Req,
-  UnsupportedMediaTypeException,
   UploadedFile,
   UseGuards,
   UseInterceptors,
@@ -23,29 +20,13 @@ import {
   ApiUnprocessableEntityResponse,
   ApiUnsupportedMediaTypeResponse,
 } from '@nestjs/swagger';
-import type { Request } from 'express';
-import type { AuthUser } from '../auth/auth.types';
+import type { RequestWithUser } from '../auth/auth.types';
 import { ApiErrorDto } from '../common/dto/response/api-error.dto';
 import { UploadFileDto } from './dto/body/upload-file.dto';
 import { UploadedFileDto } from './dto/response/uploaded-file.dto';
 import { PRIVATE_UPLOADS_DIRECTORY } from './files.constants';
-import { canUploadFile } from './files.policy';
+import { multipartOnlyGuard, userOrAdminGuard } from './files.guards';
 import { FilesService } from './files.service';
-
-type UploadRequest = Request & { user: AuthUser };
-
-// Проверяем роль до записи файла на диск.
-const uploadAccess: CanActivate = {
-  canActivate(context) {
-    const request = context.switchToHttp().getRequest<UploadRequest>();
-    if (!canUploadFile(request.user))
-      throw new ForbiddenException('Access denied');
-    if (!request.is('multipart/form-data')) {
-      throw new UnsupportedMediaTypeException('Ожидается multipart/form-data');
-    }
-    return true;
-  },
-};
 
 @ApiTags('files')
 @Controller('files')
@@ -53,7 +34,7 @@ export class FilesController {
   constructor(private readonly files: FilesService) {}
 
   @Post()
-  @UseGuards(uploadAccess)
+  @UseGuards(userOrAdminGuard, multipartOnlyGuard)
   @UseInterceptors(
     FileInterceptor('file', {
       dest: PRIVATE_UPLOADS_DIRECTORY,
@@ -90,7 +71,7 @@ export class FilesController {
     description: 'Нет файла',
   })
   upload(
-    @Req() request: UploadRequest,
+    @Req() request: RequestWithUser,
     @UploadedFile() file?: Express.Multer.File,
   ): Promise<UploadedFileDto> {
     return this.files.upload(request.user.id, file);

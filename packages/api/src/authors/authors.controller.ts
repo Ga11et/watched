@@ -1,9 +1,7 @@
 import {
   Body,
-  type CanActivate,
   Controller,
   Delete,
-  ForbiddenException,
   Get,
   HttpCode,
   HttpStatus,
@@ -15,7 +13,6 @@ import {
   Query,
   Req,
   UnprocessableEntityException,
-  UnsupportedMediaTypeException,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -33,13 +30,12 @@ import {
   ApiUnprocessableEntityResponse,
   ApiUnsupportedMediaTypeResponse,
 } from '@nestjs/swagger';
-import type { Request } from 'express';
-import type { AuthUser } from '../auth/auth.types';
+import type { RequestWithUser } from '../auth/auth.types';
 import { ApiErrorDto } from '../common/dto/response/api-error.dto';
 import { CreateAuthorAction } from './actions/create-author.action';
 import { DeleteAuthorAction } from './actions/delete-author.action';
 import { UpdateAuthorAction } from './actions/update-author.action';
-import { canManageAuthors } from './authors.policy';
+import { adminOnlyGuard, jsonOnlyGuard } from './authors.guards';
 import { AuthorsService } from './authors.service';
 import { CreateAuthorDto } from './dto/body/create-author.dto';
 import { UpdateAuthorDto } from './dto/body/update-author.dto';
@@ -47,27 +43,6 @@ import { AuthorIdParamsDto } from './dto/params/author-id-params.dto';
 import { ListAuthorsQueryDto } from './dto/query/list-authors-query.dto';
 import { AuthorDto } from './dto/response/author.dto';
 import { AuthorStatsDto } from './dto/response/author-stats.dto';
-
-type AuthorRequest = Request & { user: AuthUser };
-
-const adminOnlyGuard: CanActivate = {
-  canActivate(context) {
-    const { user } = context.switchToHttp().getRequest<AuthorRequest>();
-    if (!canManageAuthors(user)) {
-      throw new ForbiddenException('Admin access required');
-    }
-    return true;
-  },
-};
-
-const jsonOnlyGuard: CanActivate = {
-  canActivate(context) {
-    if (!context.switchToHttp().getRequest<Request>().is('application/json')) {
-      throw new UnsupportedMediaTypeException('Ожидается application/json');
-    }
-    return true;
-  },
-};
 
 @ApiTags('authors')
 @ApiBearerAuth()
@@ -147,7 +122,7 @@ export class AuthorsController {
     description: 'Недопустимые поля автора или недоступная загрузка',
   })
   async create(
-    @Req() request: AuthorRequest,
+    @Req() request: RequestWithUser,
     @Body() dto: CreateAuthorDto,
   ): Promise<AuthorDto> {
     const result = await this.createAuthor.execute(request.user.id, dto);
@@ -187,7 +162,7 @@ export class AuthorsController {
     description: 'Недопустимые поля автора или недоступная загрузка',
   })
   async update(
-    @Req() request: AuthorRequest,
+    @Req() request: RequestWithUser,
     @Param() { id }: AuthorIdParamsDto,
     @Body() dto: UpdateAuthorDto,
   ): Promise<AuthorDto> {

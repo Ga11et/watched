@@ -825,14 +825,20 @@ describe('AuthorsController (e2e)', () => {
       });
     });
 
-    it('отклоняет загрузку фотографии вместе с карточкой', async () => {
-      await request(api.server)
-        .post('/authors')
-        .auth(actors.admin.token, { type: 'bearer' })
-        .field('fullName', fullName)
-        .attach('photo', PNG_IMAGE, 'portrait.png')
-        .expect(415);
-    });
+    it.each([
+      { role: 'user', status: 403, message: 'Admin access required' },
+      { role: 'admin', status: 415, message: 'Ожидается application/json' },
+    ] as const)(
+      'отклоняет multipart от $role со статусом $status',
+      async ({ role, status, message }) => {
+        await request(api.server)
+          .post('/authors')
+          .auth(actors[role].token, { type: 'bearer' })
+          .field('fullName', fullName)
+          .attach('photo', PNG_IMAGE, 'portrait.png')
+          .expect(status, { status, message, violations: {} });
+      },
+    );
 
     it.each([
       { filename: 'photo.jpg', bytes: PNG_IMAGE, type: 'image/jpeg' },
@@ -1104,10 +1110,26 @@ describe('AuthorsController (e2e)', () => {
       }
     });
 
+    it('отказывает гостю до проверки формата запроса и поиска автора', async () => {
+      await request(api.server)
+        .patch(`/authors/${MISSING_ID}`)
+        .auth(actors.guest.token, { type: 'bearer' })
+        .field('fullName', 'Подмена')
+        .expect(403, {
+          status: 403,
+          message: 'Admin access required',
+          violations: {},
+        });
+    });
+
     it('отклоняет multipart без изменения автора', async () => {
       await editAuthor(multipartEdit.id)
         .field('fullName', 'Подмена')
-        .expect(415);
+        .expect(415, {
+          status: 415,
+          message: 'Ожидается application/json',
+          violations: {},
+        });
       await readAuthor(multipartEdit.id).expect(200, multipartEdit);
     });
 
