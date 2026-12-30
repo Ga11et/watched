@@ -143,6 +143,9 @@ describe('AuthorsController (e2e)', () => {
   const legacyEdit = author('Louisa May Alcott');
   const deniedEdit = author('Virginia Woolf');
   const arrayEdit = author('Toni Morrison');
+  const emptyEdit = author('Daphne du Maurier');
+  const repeatedEdit = author('Iris Murdoch', { comment: 'Без изменений' });
+  const alreadyCleared = author('Sylvia Plath');
 
   const invalidFields = [
     {
@@ -219,6 +222,9 @@ describe('AuthorsController (e2e)', () => {
     legacyEdit,
     deniedEdit,
     arrayEdit,
+    emptyEdit,
+    repeatedEdit,
+    alreadyCleared,
     ...writers.toReversed(),
     ...rejectedWrites.flatMap(({ forUpdate, forDelete }) => [
       forUpdate,
@@ -311,6 +317,20 @@ describe('AuthorsController (e2e)', () => {
     return request(api.server)
       .patch(`/authors/${id}`)
       .auth(actors.admin.token, { type: 'bearer' });
+  }
+
+  async function rejectDuplicateNameAtCommit(write: () => Promise<void>) {
+    // PostgreSQL проверяет уникальность имени только на COMMIT.
+    await api.db
+      .query(`ALTER TABLE "author" ADD CONSTRAINT test_reject_author_write
+        UNIQUE ("fullName") DEFERRABLE INITIALLY DEFERRED`);
+    try {
+      await write();
+    } finally {
+      await api.db.query(
+        'ALTER TABLE "author" DROP CONSTRAINT test_reject_author_write',
+      );
+    }
   }
 
   function expectCatalog(body: unknown) {
@@ -723,6 +743,13 @@ describe('AuthorsController (e2e)', () => {
     const fullName = 'Фёдор Достоевский';
     const comment = 'Классик';
 
+    function createWithPhoto(photoId: string, name = fullName) {
+      return request(api.server)
+        .post('/authors')
+        .auth(actors.admin.token, { type: 'bearer' })
+        .send({ fullName: name, photoId });
+    }
+
     afterEach(async () => {
       const authors = api.db.getRepository(Author);
       const created = await authors.findBy({ fullName });
@@ -837,11 +864,7 @@ describe('AuthorsController (e2e)', () => {
       'публикует исходные байты $filename под новым именем',
       async ({ filename, bytes, type }) => {
         const photoId = await uploadPhoto(actors.admin, bytes, filename);
-        const response = await request(api.server)
-          .post('/authors')
-          .auth(actors.admin.token, { type: 'bearer' })
-          .send({ fullName, photoId })
-          .expect(201);
+        const response = await createWithPhoto(photoId).expect(201);
         const { photo } = response.body as AuthorBody;
         if (!photo) throw new Error('В ответе нет фотографии');
         expect(photo).toMatch(/^\/uploads\/authors\/[a-f0-9-]{36}\.[a-z]+$/);
@@ -856,14 +879,9 @@ describe('AuthorsController (e2e)', () => {
 
     it('позволяет заново использовать загрузку после исправления формы', async () => {
       const photoId = await uploadPhoto();
-      const create = (name: string) =>
-        request(api.server)
-          .post('/authors')
-          .auth(actors.admin.token, { type: 'bearer' })
-          .send({ fullName: name, photoId });
-      await create('').expect(422);
+      await createWithPhoto(photoId, '').expect(422);
       await request(api.server).get(`/files/${photoId}`).expect(404);
-      const response = await create(fullName).expect(201);
+      const response = await createWithPhoto(photoId).expect(201);
       const created = response.body as AuthorBody;
       expect(created).toEqual({
         id: uuid,
@@ -880,15 +898,29 @@ describe('AuthorsController (e2e)', () => {
         .expect(200, PNG_IMAGE);
     });
 
+    it('после отката создания позволяет повторить запрос с той же загрузкой', async () => {
+      const photoId = await uploadPhoto();
+
+      await rejectDuplicateNameAtCommit(async () => {
+        await createWithPhoto(photoId, neil.fullName).expect(500, {
+          status: 500,
+          message: 'Internal server error',
+          violations: {},
+        });
+      });
+      const retried = await createWithPhoto(photoId).expect(201);
+      await request(api.server)
+        .get(publicPhoto(retried.body))
+        .expect(200, PNG_IMAGE);
+    });
+
     it('при одновременном создании двух авторов привязывает загрузку ровно один раз', async () => {
       const photoId = await uploadPhoto();
-      const create = () =>
-        request(api.server)
-          .post('/authors')
-          .auth(actors.admin.token, { type: 'bearer' })
-          .send({ fullName, photoId });
       const original = await photoPath(photoId);
-      const results = await Promise.all([create(), create()]);
+      const results = await Promise.all([
+        createWithPhoto(photoId),
+        createWithPhoto(photoId),
+      ]);
       expect(results.map((response) => response.status).sort()).toEqual([
         201, 422,
       ]);
@@ -896,7 +928,7 @@ describe('AuthorsController (e2e)', () => {
         validation('photoId', 'Фотография недоступна'),
       );
       await expect(access(original)).rejects.toMatchObject({ code: 'ENOENT' });
-      await create().expect(
+      await createWithPhoto(photoId).expect(
         422,
         validation('photoId', 'Фотография недоступна'),
       );
@@ -931,11 +963,10 @@ describe('AuthorsController (e2e)', () => {
       if (kind === 'утраченный на диске') {
         await rm(await photoPath(photoId));
       }
-      await request(api.server)
-        .post('/authors')
-        .auth(actors.admin.token, { type: 'bearer' })
-        .send({ fullName, photoId })
-        .expect(422, validation('photoId', 'Фотография недоступна'));
+      await createWithPhoto(photoId).expect(
+        422,
+        validation('photoId', 'Фотография недоступна'),
+      );
     });
 
     it.each(invalidFields)('отклоняет $reason', async ({ fields, error }) => {
@@ -1008,6 +1039,24 @@ describe('AuthorsController (e2e)', () => {
       await editAuthor(arrayEdit.id).send([]).expect(422);
       await readAuthor(arrayEdit.id).expect(200, arrayEdit);
     });
+
+    it.each([
+      { original: emptyEdit, fields: {} },
+      {
+        original: repeatedEdit,
+        fields: {
+          fullName: repeatedEdit.fullName,
+          comment: repeatedEdit.comment,
+        },
+      },
+      { original: alreadyCleared, fields: { photoId: null, comment: null } },
+    ])(
+      'сохраняет updatedAt, когда $fields не меняют данные',
+      async ({ original, fields }) => {
+        await editAuthor(original.id).send(fields).expect(200, original);
+        await readAuthor(original.id).expect(200, original);
+      },
+    );
 
     it.each(rejectedWrites)(
       'не изменяет автора $reason',
@@ -1126,18 +1175,16 @@ describe('AuthorsController (e2e)', () => {
         .send({ photoId: previous })
         .expect(200);
       const before = new Set(await readdir('uploads/authors'));
-      // Имя уже занято. PostgreSQL проверит ограничение только на COMMIT.
-      await api.db
-        .query(`ALTER TABLE "author" ADD CONSTRAINT test_reject_author_write
-        UNIQUE ("fullName") DEFERRABLE INITIALLY DEFERRED`);
       try {
-        await editAuthor(id)
-          .send({ fullName: neil.fullName, photoId: next })
-          .expect(500, {
-            status: 500,
-            message: 'Internal server error',
-            violations: {},
-          });
+        await rejectDuplicateNameAtCommit(async () => {
+          await editAuthor(id)
+            .send({ fullName: neil.fullName, photoId: next })
+            .expect(500, {
+              status: 500,
+              message: 'Internal server error',
+              violations: {},
+            });
+        });
         await readAuthor(id).expect(200, saved.body);
         await request(api.server)
           .get(publicPhoto(saved.body))
@@ -1151,9 +1198,6 @@ describe('AuthorsController (e2e)', () => {
           .get(publicPhoto(retried.body))
           .expect(200, PNG_IMAGE);
       } finally {
-        await api.db.query(
-          'ALTER TABLE "author" DROP CONSTRAINT test_reject_author_write',
-        );
         await editAuthor(id).send({ photoId: null });
         await saveAuthors(rolledBackEdit);
       }

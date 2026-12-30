@@ -7,11 +7,14 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  InternalServerErrorException,
+  NotFoundException,
   Param,
   Patch,
   Post,
   Query,
   Req,
+  UnprocessableEntityException,
   UnsupportedMediaTypeException,
   UseGuards,
 } from '@nestjs/common';
@@ -33,9 +36,11 @@ import {
 import type { Request } from 'express';
 import type { AuthUser } from '../auth/auth.types';
 import { ApiErrorDto } from '../common/dto/response/api-error.dto';
-import { SaveAuthorAction } from './actions/save-author.action';
+import { CreateAuthorAction } from './actions/create-author.action';
+import { UpdateAuthorAction } from './actions/update-author.action';
 import { canManageAuthors } from './authors.policy';
 import { AuthorsService } from './authors.service';
+import type { AuthorWriteResult } from './authors.types';
 import { CreateAuthorDto } from './dto/body/create-author.dto';
 import { UpdateAuthorDto } from './dto/body/update-author.dto';
 import { AuthorIdParamsDto } from './dto/params/author-id-params.dto';
@@ -78,8 +83,23 @@ const requireJson: CanActivate = {
 export class AuthorsController {
   constructor(
     private readonly authorsService: AuthorsService,
-    private readonly saveAuthor: SaveAuthorAction,
+    private readonly createAuthor: CreateAuthorAction,
+    private readonly updateAuthor: UpdateAuthorAction,
   ) {}
+
+  private authorResponse(result: AuthorWriteResult): AuthorDto {
+    if (result.status !== 'error') return result.details;
+    switch (result.details.code) {
+      case 'author_not_found':
+        throw new NotFoundException(result.message);
+      case 'photo_unavailable':
+        throw new UnprocessableEntityException({
+          violations: { photoId: result.message },
+        });
+      case 'internal_error':
+        throw new InternalServerErrorException('Internal server error');
+    }
+  }
 
   @Get()
   @ApiOperation({
@@ -139,11 +159,12 @@ export class AuthorsController {
     type: ApiErrorDto,
     description: 'Недопустимые поля автора или недоступная загрузка',
   })
-  create(
+  async create(
     @Req() request: AuthorRequest,
     @Body() dto: CreateAuthorDto,
   ): Promise<AuthorDto> {
-    return this.saveAuthor.execute(request.user.id, { kind: 'create', dto });
+    const result = await this.createAuthor.execute(request.user.id, dto);
+    return this.authorResponse(result);
   }
 
   @Patch(':id')
@@ -151,7 +172,7 @@ export class AuthorsController {
   @ApiOperation({
     summary: 'Обновить автора',
     description:
-      'ADMIN может обновить отдельные поля. Пропущенные поля сохраняются. Значение null очищает comment или photoId. Для замены фото передайте ID собственной загрузки из POST /files.',
+      'ADMIN может обновить отдельные поля. Пропущенные поля сохраняются. Значение null очищает comment или снимает фотографию по photoId. Для замены фото передайте ID собственной загрузки из POST /files. Если данные не изменились, updatedAt остаётся прежним.',
   })
   @ApiOkResponse({ type: AuthorDto })
   @ApiBadRequestResponse({
@@ -171,16 +192,16 @@ export class AuthorsController {
     type: ApiErrorDto,
     description: 'Недопустимые поля автора или недоступная загрузка',
   })
-  update(
+  async update(
     @Req() request: AuthorRequest,
     @Param() { id }: AuthorIdParamsDto,
     @Body() dto: UpdateAuthorDto,
   ): Promise<AuthorDto> {
-    return this.saveAuthor.execute(request.user.id, {
-      kind: 'update',
-      id,
+    const result = await this.updateAuthor.execute(
+      { ownerId: request.user.id, authorId: id },
       dto,
-    });
+    );
+    return this.authorResponse(result);
   }
 
   @Delete(':id')

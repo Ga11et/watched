@@ -32,7 +32,7 @@ export class AuthorsService {
     private readonly db: DataSource,
   ) {}
 
-  private toAuthorDto(author: Author): AuthorDto {
+  toAuthorDto(author: Author): AuthorDto {
     return {
       id: author.id,
       fullName: author.fullName,
@@ -77,12 +77,19 @@ export class AuthorsService {
     id: string,
     dto: UpdateAuthorDto,
     manager: EntityManager,
-  ): Promise<Author> {
+  ): Promise<{ author: Author; changed: boolean }> {
     const author = await this.requireAuthor(id, manager);
+    const changed =
+      (dto.fullName !== undefined && dto.fullName !== author.fullName) ||
+      (dto.comment !== undefined && dto.comment !== author.comment) ||
+      (dto.photoId !== undefined &&
+        (dto.photoId !== null || author.photo !== null));
+    if (!changed) return { author, changed };
+
     if (dto.fullName !== undefined) author.fullName = dto.fullName;
     if (dto.comment !== undefined) author.comment = dto.comment;
     author.updatedAt = new Date();
-    return author;
+    return { author, changed };
   }
 
   async save(author: Author, manager: EntityManager): Promise<AuthorDto> {
