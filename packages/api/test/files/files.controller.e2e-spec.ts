@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { access, rm } from 'node:fs/promises';
 import request from 'supertest';
 import { cleanupFiles } from '../../src/files/commands/cleanup-files.command';
-import { MediaFile } from '../../src/files/entities/media-file.entity';
+import { TemporaryFile } from '../../src/files/entities/temporary-file.entity';
 import { FilesRepository } from '../../src/files/files.repository';
 import { FilesService } from '../../src/files/files.service';
 import {
@@ -21,11 +21,12 @@ describe('FilesController (e2e)', () => {
   beforeAll(async () => {
     api = await startApi();
     actors = await createActors(api);
-    const repository = new FilesRepository(api.db.getRepository(MediaFile));
+    const repository = new FilesRepository(api.db.getRepository(TemporaryFile));
     files = new FilesService(repository, api.db);
   });
 
   afterAll(async () => {
+    await rm(`uploads/${directory}`, { recursive: true, force: true });
     await api?.close();
   });
 
@@ -44,10 +45,26 @@ describe('FilesController (e2e)', () => {
     return id;
   }
 
-  function attach(fileId: string, attachment = `test/${randomUUID()}/photo`) {
-    return api.db.transaction((manager) =>
-      files.attach({ fileId, ownerId: actors.admin.id, attachment }, manager),
+  const directory = `test-${randomUUID()}`;
+
+  function tryPublish(fileId: string) {
+    return files.withUpload(
+      { fileId, ownerId: actors.admin.id, directory },
+      (_manager, path) => Promise.resolve(path),
     );
+  }
+
+  async function publish(id: string): Promise<string> {
+    const path = await tryPublish(id);
+    if (!path) throw new Error('Загрузка недоступна');
+    return path;
+  }
+
+  async function privatePath(id: string) {
+    const file = await api.db
+      .getRepository(TemporaryFile)
+      .findOneByOrFail({ id });
+    return file.path;
   }
 
   describe('POST /files', () => {
@@ -142,12 +159,16 @@ describe('FilesController (e2e)', () => {
         type: 'application/octet-stream',
       },
     ])(
-      'сохраняет и возвращает исходные байты $filename',
+      'публикует исходные байты $filename под новым именем',
       async ({ filename, bytes, type }) => {
         const id = await uploadFile(bytes, filename);
-        await attach(id);
+        const path = await publish(id);
+        expect(path).toMatch(
+          new RegExp(`^/uploads/${directory}/[a-f0-9-]{36}\\.[a-z]+$`),
+        );
+        expect(path).not.toContain(id);
         await request(api.server)
-          .get(`/files/${id}`)
+          .get(path)
           .expect('Content-Type', type)
           .expect('Content-Length', String(bytes.length))
           .expect(200, bytes);
@@ -156,120 +177,102 @@ describe('FilesController (e2e)', () => {
 
     it('принимает файл больше 5 МиБ и возвращает его целиком', async () => {
       const bytes = Buffer.alloc(5 * 1024 * 1024 + 1, 0xab);
-      const id = await uploadFile(bytes, 'large.bin');
-      await attach(id);
-      await request(api.server).get(`/files/${id}`).expect(200, bytes);
+      const path = await publish(await uploadFile(bytes, 'large.bin'));
+      await request(api.server).get(path).expect(200, bytes);
     });
   });
 
-  describe('GET /files/:id', () => {
-    it('скрывает временную загрузку даже от владельца', async () => {
+  describe('Доступ к загрузке', () => {
+    it('не выдаёт файл по ID даже владельцу до и после сохранения', async () => {
+      const id = await uploadFile();
+      const read = () =>
+        request(api.server)
+          .get(`/files/${id}`)
+          .auth(actors.admin.token, { type: 'bearer' });
+      await read().expect(404);
+      await publish(id);
+      await read().expect(404);
+      await request(api.server).get(`/files/${id}`).expect(404);
+    });
+
+    it('не раздаёт приватный каталог по HTTP', async () => {
       const id = await uploadFile();
       await request(api.server)
-        .get(`/files/${id}`)
-        .auth(actors.admin.token, { type: 'bearer' })
+        .get(`/${await privatePath(id)}`)
         .expect(404);
     });
 
-    it('не открывает прямой доступ к файлу через его путь на диске', async () => {
-      const id = await uploadFile();
-      const { path } = await api.db
-        .getRepository(MediaFile)
-        .findOneByOrFail({ id });
-      await request(api.server).get(`/${path}`).expect(404);
-      await attach(id);
-      await request(api.server).get(`/${path}`).expect(404);
-      await request(api.server).get(`/files/${id}`).expect(200, PNG_IMAGE);
-    });
-
-    it('возвращает 404 для отсутствующего на диске файла', async () => {
-      const id = await uploadFile();
-      await attach(id);
-      const { path } = await api.db
-        .getRepository(MediaFile)
-        .findOneByOrFail({ id });
-      await rm(path);
-      await request(api.server).get(`/files/${id}`).expect(404, {
-        status: 404,
-        message: 'Файл не найден',
-        violations: {},
-      });
-    });
-
-    it.each([randomUUID(), 'invalid'])(
-      'скрывает недоступный ID %s',
-      async (id) => {
-        await request(api.server).get(`/files/${id}`).expect(404, {
-          status: 404,
-          message: 'Файл не найден',
-          violations: {},
-        });
-      },
-    );
-
-    it('разрешает публичное чтение только после привязки', async () => {
-      const id = await uploadFile();
-      await attach(id);
-      await request(api.server)
-        .get(`/files/${id}`)
-        .expect('Content-Type', 'image/png')
-        .expect('X-Content-Type-Options', 'nosniff')
-        .expect('Content-Security-Policy', 'sandbox')
-        .expect('Cache-Control', 'no-store')
-        .expect(200, PNG_IMAGE);
-    });
-
-    it('сохраняет файл закрытым при попытке привязать чужую загрузку', async () => {
+    it('отказывает в публикации чужой загрузки', async () => {
       const response = await upload('user')
         .attach('file', PNG_IMAGE, 'portrait.png')
         .expect(201);
       const { id } = response.body as { id: string };
-      await expect(attach(id)).resolves.toEqual({ kind: 'unavailable' });
-      await request(api.server).get(`/files/${id}`).expect(404);
+      await expect(tryPublish(id)).resolves.toBeNull();
+      await access(await privatePath(id));
     });
 
-    it('при одновременной привязке к разным записям разрешает только одну', async () => {
+    it('не публикует отсутствующий на диске файл', async () => {
       const id = await uploadFile();
-      const results = await Promise.all([attach(id), attach(id)]);
-      expect(results.map((result) => result.kind).sort()).toEqual([
-        'attached',
-        'conflict',
-      ]);
-      await request(api.server).get(`/files/${id}`).expect(200, PNG_IMAGE);
+      await rm(await privatePath(id));
+      await expect(tryPublish(id)).resolves.toBeNull();
     });
 
-    it('после снятия привязки закрывает доступ и удаляет файл с диска', async () => {
+    it('при одновременном сохранении использует ID ровно один раз', async () => {
       const id = await uploadFile();
-      const attachment = `test/${randomUUID()}/photo`;
-      const { path } = await api.db
-        .getRepository(MediaFile)
-        .findOneByOrFail({ id });
-      await attach(id, attachment);
-      const url = `/files/${id}`;
-      await request(api.server).get(url).expect(200, PNG_IMAGE);
-      await api.db.transaction((manager) => files.detach(attachment, manager));
-      await files.removeDetached(url);
-      await request(api.server).get(url).expect(404);
-      await expect(access(path)).rejects.toMatchObject({ code: 'ENOENT' });
+      const original = await privatePath(id);
+      const paths = await Promise.all([tryPublish(id), tryPublish(id)]);
+      expect(paths).toEqual(expect.arrayContaining([null, expect.any(String)]));
+      const path = paths.find((value) => value !== null);
+      if (!path) throw new Error('Оба запроса отклонены');
+      await request(api.server).get(path).expect(200, PNG_IMAGE);
+      await expect(access(original)).rejects.toMatchObject({ code: 'ENOENT' });
+      await expect(tryPublish(id)).resolves.toBeNull();
+    });
+
+    it('при ошибке COMMIT удаляет новую копию и оставляет загрузку для повтора', async () => {
+      const fileId = await uploadFile();
+      let copy = '';
+      await expect(
+        files.withUpload(
+          { fileId, ownerId: actors.admin.id, directory },
+          async (manager, path) => {
+            copy = path;
+            await access(path.slice(1));
+            // Отложенная проверка сработает после успешного выхода из callback.
+            await manager.query(`
+              CREATE TEMP TABLE test_publish (id int UNIQUE DEFERRABLE INITIALLY DEFERRED) ON COMMIT DROP;
+              INSERT INTO test_publish VALUES (1), (1);
+            `);
+            return path;
+          },
+        ),
+      ).rejects.toMatchObject({ code: '23505' });
+      await expect(access(copy.slice(1))).rejects.toMatchObject({
+        code: 'ENOENT',
+      });
+      await request(api.server).get(copy).expect(404);
+      const path = await publish(fileId);
+      await request(api.server).get(path).expect(200, PNG_IMAGE);
     });
   });
 
-  it('очистка удаляет только просроченные временные загрузки и безопасна при повторе', async () => {
+  it('очистка удаляет только просроченные загрузки и безопасна при повторе', async () => {
     const expired = await uploadFile();
-    const permanent = await uploadFile();
+    const permanent = await publish(await uploadFile());
     const fresh = await uploadFile();
-    await attach(permanent);
-    const uploads = api.db.getRepository(MediaFile);
-    const { path } = await uploads.findOneByOrFail({ id: expired });
+    const path = await privatePath(expired);
     await access(path);
-    await uploads.update([expired, permanent], { expiresAt: new Date(0) });
-    await expect(attach(expired)).resolves.toEqual({ kind: 'unavailable' });
+    await api.db
+      .getRepository(TemporaryFile)
+      .update(expired, { expiresAt: new Date(0) });
+    await expect(tryPublish(expired)).resolves.toBeNull();
     expect(await cleanupFiles(api.db)).toBe(1);
     await expect(access(path)).rejects.toMatchObject({ code: 'ENOENT' });
     expect(await cleanupFiles(api.db)).toBe(0);
-    await request(api.server).get(`/files/${permanent}`).expect(200, PNG_IMAGE);
-    await attach(fresh);
-    await request(api.server).get(`/files/${fresh}`).expect(200, PNG_IMAGE);
+    await request(api.server).get(permanent).expect(200, PNG_IMAGE);
+    await request(api.server)
+      .get(await publish(fresh))
+      .expect(200, PNG_IMAGE);
   });
 
   it('публикует в OpenAPI бинарную загрузку и общую схему ошибок', async () => {
@@ -295,19 +298,8 @@ describe('FilesController (e2e)', () => {
       },
       paths: {
         '/files': { post: { security: [{ bearer: [] }] } },
-        '/files/{id}': {
-          get: {
-            responses: {
-              '200': {
-                content: {
-                  'image/*': { schema: { format: 'binary' } },
-                  'application/octet-stream': { schema: { format: 'binary' } },
-                },
-              },
-            },
-          },
-        },
       },
     });
+    expect(response.body).not.toHaveProperty(['paths', '/files/{id}']);
   });
 });

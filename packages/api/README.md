@@ -57,28 +57,30 @@ PostgreSQL environment on exit. See the [API test rules](../../docs/rules/tests.
 
 ## File uploads
 
-Apply the `MediaFiles` migration before starting the updated API. The development
-stack runs migrations on startup. The API streams uploads to `packages/api/private-uploads/`
-under server-generated names. PostgreSQL stores the relative path, declared content
-type, owner, expiration and attachment. Back up this directory alongside the database.
-Only the separate `uploads/` directory is served as static content.
+Apply the `TemporaryFiles` migration before starting the API. It preserves pending
+uploads. If any `media_file` rows have an attachment, migrate those files and their
+references to static paths first. The migration stops to protect them from expiry.
 
 1. Send one `file` to `POST /files` as `multipart/form-data` with a Bearer token
    for a user or administrator. The API accepts any file without a size limit,
    format check, decoding or conversion. The response contains `id` and `expiresAt`.
-2. Within 24 hours, a consuming module can attach the upload using `FilesService.attach`
-   in the same transaction that saves its record. The upload must belong to the
-   acting user. Each file can be attached to a single record and field.
-3. Only attached files are publicly available at `GET /files/:id`. The response
-   streams the original bytes with the declared `image/*` type and uses
-   `application/octet-stream` for other uploads.
+   The original stays in `private-uploads/`. There is no download route by ID.
+2. Within 24 hours, call `FilesService.withUpload({ fileId, ownerId, directory }, save)`
+   from the consuming action. Pass the acting user's ID and a server-defined directory.
+   Save the returned public path using the transaction manager in `save(manager, path)`.
+   Throw on failure. A missing, foreign, expired or consumed ID returns `null`.
+3. On commit the temporary row disappears and the service removes the original.
+   On rollback it removes the new copy and the original remains available for retry.
+   After commit the consuming module removes any previous file once it is unused.
 
-Detach a file in the transaction changing its record and call `removeDetached`
-with its previous public path after committing. To delete expired uploads and
-retry cleanup of detached files, run `pnpm --filter api files:cleanup` with the
-API database environment configured. In the production API container, run
+Only `uploads/` is served publicly. Public names are generated independently of the
+upload ID. Declared JPEG, PNG, GIF, WebP and AVIF types get image extensions.
+Other files and older extensionless uploads use `.bin`.
+
+Run `pnpm --filter api files:cleanup` with the API database environment configured
+to remove expired uploads. In the production API container, run
 `node dist/files/commands/cleanup-files.command.js`. The command is idempotent
-and runs on demand.
+and only processes files with a temporary row.
 
 ## Deployment
 

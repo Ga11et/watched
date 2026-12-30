@@ -2,12 +2,8 @@ import {
   type CanActivate,
   Controller,
   ForbiddenException,
-  Get,
-  Header,
-  Param,
   Post,
   Req,
-  StreamableFile,
   UnsupportedMediaTypeException,
   UploadedFile,
   UseGuards,
@@ -21,8 +17,6 @@ import {
   ApiConsumes,
   ApiCreatedResponse,
   ApiForbiddenResponse,
-  ApiNotFoundResponse,
-  ApiOkResponse,
   ApiOperation,
   ApiTags,
   ApiUnauthorizedResponse,
@@ -30,16 +24,26 @@ import {
   ApiUnsupportedMediaTypeResponse,
 } from '@nestjs/swagger';
 import type { Request } from 'express';
+import { diskStorage } from 'multer';
+import { randomUUID } from 'node:crypto';
 import type { AuthUser } from '../auth/auth.types';
 import { ApiErrorDto } from '../common/dto/response/api-error.dto';
 import { UploadFileDto } from './dto/body/upload-file.dto';
-import { FileIdParamsDto } from './dto/params/file-id-params.dto';
 import { UploadedFileDto } from './dto/response/uploaded-file.dto';
 import { PRIVATE_UPLOADS_DIRECTORY } from './files.constants';
 import { canUploadFile } from './files.policy';
 import { FilesService } from './files.service';
 
 type UploadRequest = Request & { user: AuthUser };
+
+// В публичное имя попадают только расширения растровых изображений.
+const extensions = new Map([
+  ['image/jpeg', '.jpg'],
+  ['image/png', '.png'],
+  ['image/gif', '.gif'],
+  ['image/webp', '.webp'],
+  ['image/avif', '.avif'],
+]);
 
 // Проверяем роль до записи файла на диск.
 const uploadAccess: CanActivate = {
@@ -63,7 +67,12 @@ export class FilesController {
   @UseGuards(uploadAccess)
   @UseInterceptors(
     FileInterceptor('file', {
-      dest: PRIVATE_UPLOADS_DIRECTORY,
+      storage: diskStorage({
+        destination: PRIVATE_UPLOADS_DIRECTORY,
+        filename: (_request, file, done) => {
+          done(null, randomUUID() + (extensions.get(file.mimetype) ?? '.bin'));
+        },
+      }),
       limits: { files: 1, fields: 0 },
     }),
   )
@@ -101,32 +110,5 @@ export class FilesController {
     @UploadedFile() file?: Express.Multer.File,
   ): Promise<UploadedFileDto> {
     return this.files.upload(request.user.id, file);
-  }
-
-  @Get(':id')
-  @Header('Cache-Control', 'no-store')
-  @Header('X-Content-Type-Options', 'nosniff')
-  @Header('Content-Security-Policy', 'sandbox')
-  @ApiOperation({ summary: 'Получить прикреплённый файл без авторизации' })
-  @ApiOkResponse({
-    content: {
-      'image/*': { schema: { type: 'string', format: 'binary' } },
-      'application/octet-stream': {
-        schema: { type: 'string', format: 'binary' },
-      },
-    },
-  })
-  @ApiNotFoundResponse({
-    type: ApiErrorDto,
-    description: 'Прикреплённый файл не найден',
-  })
-  async read(@Param() { id }: FileIdParamsDto): Promise<StreamableFile> {
-    const file = await this.files.read(id);
-    return new StreamableFile(file.stream, {
-      type: file.contentType.startsWith('image/')
-        ? file.contentType
-        : 'application/octet-stream',
-      length: file.size,
-    });
   }
 }
