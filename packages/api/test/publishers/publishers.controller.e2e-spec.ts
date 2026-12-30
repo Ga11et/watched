@@ -611,7 +611,7 @@ describe('PublishersController (e2e)', () => {
       },
     );
 
-    it('требует массив GameDto только в карточке издателя', () => {
+    it('требует массив PublisherGameDto только в карточке издателя', () => {
       const schemas = document.components?.schemas;
       expect(schemas?.PublisherDto).not.toHaveProperty('properties.games');
       expect(schemas?.PublisherDetailsDto).toHaveProperty(
@@ -620,12 +620,12 @@ describe('PublishersController (e2e)', () => {
       );
       expect(schemas?.PublisherDetailsDto).toHaveProperty('properties.games', {
         type: 'array',
-        items: { $ref: '#/components/schemas/GameDto' },
+        items: { $ref: '#/components/schemas/PublisherGameDto' },
       });
     });
 
     it('описывает календарную дату, числа и обязательные поля вложенной игры без обратных ссылок', () => {
-      const game = document.components?.schemas?.GameDto;
+      const game = document.components?.schemas?.PublisherGameDto;
       const properties = {
         id: { type: 'string', format: 'uuid' },
         title: { type: 'string' },
@@ -644,11 +644,35 @@ describe('PublishersController (e2e)', () => {
       );
     });
 
-    it('использует одну схему издателя в списке и во вложенных издателях игры', () => {
-      expect(document.components?.schemas?.Game).toHaveProperty(
-        'properties.publishers.items',
-        publisherRef,
+    it('описывает издателей в игре отдельной схемой без обратных ссылок', () => {
+      const schemas = document.components?.schemas;
+      expect(schemas?.Game).toHaveProperty('properties.publishers.items', {
+        $ref: '#/components/schemas/GamePublisherDto',
+      });
+      const publisher = schemas?.GamePublisherDto;
+      expect(publisher).toHaveProperty(
+        'required',
+        expect.arrayContaining([
+          'id',
+          'fullName',
+          'photo',
+          'comment',
+          'createdAt',
+          'updatedAt',
+        ]),
       );
+      expect(publisher).toMatchObject({
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          fullName: { type: 'string' },
+          photo: { type: 'string', nullable: true },
+          comment: { type: 'string', nullable: true },
+          createdAt: { type: 'string', format: 'date-time' },
+          updatedAt: { type: 'string', format: 'date-time' },
+        },
+      });
+      expect(publisher).not.toHaveProperty('properties.games');
+      expect(publisher).not.toHaveProperty('properties.photoId');
     });
 
     it('описывает total как обязательное неотрицательное целое', () => {

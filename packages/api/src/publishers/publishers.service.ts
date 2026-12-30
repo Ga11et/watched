@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import type { EntityManager } from 'typeorm';
 import { isUuid } from '../common/utils/uuid.util';
 import type { UploadedFile } from '../files/files.types';
-import { toGameDto } from '../games/games.mapper';
+import { toPublisherGameDto } from '../games/games.mapper';
 import { PublishersRepository } from './publishers.repository';
 import type { ListPublishersQueryDto } from './dto/query/list-publishers-query.dto';
 import type { PublisherDetailsDto } from './dto/response/publisher-details.dto';
@@ -61,7 +61,7 @@ export class PublishersService {
 
     return {
       ...this.toPublisherDto(publisher),
-      games: publisher.games.map(toGameDto),
+      games: publisher.games.map(toPublisherGameDto),
     };
   }
 
