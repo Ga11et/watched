@@ -41,7 +41,6 @@ import { DeleteAuthorAction } from './actions/delete-author.action';
 import { UpdateAuthorAction } from './actions/update-author.action';
 import { canManageAuthors } from './authors.policy';
 import { AuthorsService } from './authors.service';
-import type { AuthorWriteResult } from './authors.types';
 import { CreateAuthorDto } from './dto/body/create-author.dto';
 import { UpdateAuthorDto } from './dto/body/update-author.dto';
 import { AuthorIdParamsDto } from './dto/params/author-id-params.dto';
@@ -88,20 +87,6 @@ export class AuthorsController {
     private readonly updateAuthor: UpdateAuthorAction,
     private readonly deleteAuthor: DeleteAuthorAction,
   ) {}
-
-  private actionDetails<T>(result: AuthorWriteResult<T>): T {
-    if (result.status !== 'error') return result.details;
-    switch (result.details.code) {
-      case 'author_not_found':
-        throw new NotFoundException(result.message);
-      case 'photo_unavailable':
-        throw new UnprocessableEntityException({
-          violations: { photoId: result.message },
-        });
-      case 'internal_error':
-        throw new InternalServerErrorException('Internal server error');
-    }
-  }
 
   @Get()
   @ApiOperation({
@@ -166,7 +151,14 @@ export class AuthorsController {
     @Body() dto: CreateAuthorDto,
   ): Promise<AuthorDto> {
     const result = await this.createAuthor.execute(request.user.id, dto);
-    return this.actionDetails(result);
+    if (result.status !== 'error') return result.details;
+
+    if (result.details.code === 'photo_unavailable') {
+      throw new UnprocessableEntityException({
+        violations: { photoId: result.message },
+      });
+    }
+    throw new InternalServerErrorException('Internal server error');
   }
 
   @Patch(':id')
@@ -203,7 +195,17 @@ export class AuthorsController {
       { ownerId: request.user.id, authorId: id },
       dto,
     );
-    return this.actionDetails(result);
+    if (result.status !== 'error') return result.details;
+
+    if (result.details.code === 'author_not_found') {
+      throw new NotFoundException(result.message);
+    }
+    if (result.details.code === 'photo_unavailable') {
+      throw new UnprocessableEntityException({
+        violations: { photoId: result.message },
+      });
+    }
+    throw new InternalServerErrorException('Internal server error');
   }
 
   @Delete(':id')
@@ -221,6 +223,11 @@ export class AuthorsController {
   @ApiNotFoundResponse({ type: ApiErrorDto, description: 'Автор не найден' })
   async remove(@Param() { id }: AuthorIdParamsDto): Promise<void> {
     const result = await this.deleteAuthor.execute(id);
-    this.actionDetails(result);
+    if (result.status !== 'error') return;
+
+    if (result.details.code === 'author_not_found') {
+      throw new NotFoundException(result.message);
+    }
+    throw new InternalServerErrorException('Internal server error');
   }
 }
