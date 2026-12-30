@@ -7,6 +7,7 @@ import {
 } from 'typeorm';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Author } from '../../authors/entities/author.entity';
+import { BookAuthorDto } from '../dto/response/book-author.dto';
 
 @Entity()
 export class Book {
@@ -61,7 +62,7 @@ export class Book {
 
   @ApiPropertyOptional({
     description: 'Авторы книги',
-    type: () => [Author],
+    type: () => [BookAuthorDto],
   })
   @ManyToMany(() => Author, (author: Author) => author.books)
   @JoinTable({

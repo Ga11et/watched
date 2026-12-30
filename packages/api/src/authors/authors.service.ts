@@ -1,172 +1,134 @@
-import {
-  Injectable,
-  NotFoundException,
-  UnprocessableEntityException,
-} from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import { Author } from './entities/author.entity';
-import { CreateAuthorDto } from './dto/create-author.dto';
-import { UpdateAuthorDto } from './dto/update-author.dto';
-import * as fs from 'fs';
-import * as path from 'path';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
+import { copyFile, mkdir, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { DataSource, type EntityManager } from 'typeorm';
 import { isUuid } from '../common/utils/uuid.util';
+import type { UploadedFile } from '../files/files.types';
+import { AuthorsRepository } from './authors.repository';
+import type { CreateAuthorDto } from './dto/body/create-author.dto';
+import type { UpdateAuthorDto } from './dto/body/update-author.dto';
+import type { ListAuthorsQueryDto } from './dto/query/list-authors-query.dto';
+import type { AuthorDto } from './dto/response/author.dto';
+import type { AuthorStatsDto } from './dto/response/author-stats.dto';
+import { Author } from './entities/author.entity';
+
+// В публичное имя попадают только расширения растровых изображений.
+const extensions = new Map([
+  ['image/jpeg', '.jpg'],
+  ['image/png', '.png'],
+  ['image/gif', '.gif'],
+  ['image/webp', '.webp'],
+  ['image/avif', '.avif'],
+]);
 
 @Injectable()
 export class AuthorsService {
-  private readonly uploadPath = path.join(process.cwd(), 'uploads', 'authors');
+  private readonly logger = new Logger(AuthorsService.name);
 
   constructor(
-    @InjectRepository(Author)
-    private authorsRepository: Repository<Author>,
-  ) {
-    if (!fs.existsSync(this.uploadPath)) {
-      fs.mkdirSync(this.uploadPath, { recursive: true });
-    }
+    private readonly authors: AuthorsRepository,
+    private readonly db: DataSource,
+  ) {}
+
+  private toAuthorDto(author: Author): AuthorDto {
+    return {
+      id: author.id,
+      fullName: author.fullName,
+      photo: author.photo,
+      comment: author.comment,
+      createdAt: author.createdAt.toISOString(),
+      updatedAt: author.updatedAt.toISOString(),
+    };
   }
 
-  async create(
-    createAuthorDto: CreateAuthorDto,
-    photo?: Express.Multer.File,
+  async findAll(query: ListAuthorsQueryDto): Promise<AuthorDto[]> {
+    const authors = await this.authors.findAll(query);
+    return authors.map((author) => this.toAuthorDto(author));
+  }
+
+  async getStats(): Promise<AuthorStatsDto> {
+    return { total: await this.authors.count() };
+  }
+
+  async findOne(id: string): Promise<AuthorDto> {
+    return this.toAuthorDto(await this.requireAuthor(id));
+  }
+
+  private async requireAuthor(
+    id: string,
+    manager?: EntityManager,
   ): Promise<Author> {
-    if (!createAuthorDto.fullName?.trim()) {
-      throw new UnprocessableEntityException({
-        message: 'Произошла ошибка при создании автора',
-        violations: { fullName: 'Имя автора обязательно' },
-      });
-    }
-
-    let photoPath: string | null = null;
-
-    if (photo) {
-      const fileName = `${Date.now()}-${photo.originalname}`;
-      const filePath = path.join(this.uploadPath, fileName);
-      fs.writeFileSync(filePath, photo.buffer);
-      photoPath = `/uploads/authors/${fileName}`;
-    }
-
-    const author = this.authorsRepository.create({
-      ...createAuthorDto,
-      photo: photoPath,
-    });
-
-    return this.authorsRepository.save(author);
-  }
-
-  async findAll(
-    sortBy?: string,
-    sortOrder?: 'ASC' | 'DESC',
-    limit?: string,
-  ): Promise<Author[]> {
-    const queryBuilder = this.authorsRepository.createQueryBuilder('author');
-
-    if (sortBy) {
-      const validSortFields = ['fullName', 'createdAt'];
-      if (validSortFields.includes(sortBy)) {
-        queryBuilder.orderBy(`author.${sortBy}`, sortOrder || 'ASC');
-      }
-    } else {
-      queryBuilder.orderBy('author.fullName', 'ASC');
-    }
-
-    if (limit) {
-      const limitNum = parseInt(limit, 10);
-      if (!isNaN(limitNum) && limitNum > 0) {
-        queryBuilder.limit(limitNum);
-      }
-    }
-
-    return queryBuilder.getMany();
-  }
-
-  async findOne(id: string): Promise<Author> {
-    if (!isUuid(id)) {
-      throw new NotFoundException(`Автор с ID ${id} не найден`);
-    }
-
-    const author = await this.authorsRepository.findOne({
-      where: { id },
-    });
-
-    if (!author) {
-      throw new NotFoundException(`Автор с ID ${id} не найден`);
-    }
+    const author = isUuid(id) ? await this.authors.findOne(id, manager) : null;
+    if (!author) throw new NotFoundException(`Автор с ID ${id} не найден`);
     return author;
   }
 
-  async update(
+  create(dto: CreateAuthorDto): Author {
+    const author = new Author();
+    author.fullName = dto.fullName;
+    author.comment = dto.comment ?? null;
+    author.photo = null;
+    return author;
+  }
+
+  async prepareUpdate(
     id: string,
-    updateAuthorDto: UpdateAuthorDto,
-    photo?: Express.Multer.File,
+    dto: UpdateAuthorDto,
+    manager: EntityManager,
   ): Promise<Author> {
-    if (
-      updateAuthorDto.fullName !== undefined &&
-      !updateAuthorDto.fullName?.trim()
-    ) {
-      throw new UnprocessableEntityException({
-        message: 'Произошла ошибка при обновлении автора',
-        violations: { fullName: 'Имя автора не может быть пустым' },
-      });
-    }
+    const author = await this.requireAuthor(id, manager);
+    if (dto.fullName !== undefined) author.fullName = dto.fullName;
+    if (dto.comment !== undefined) author.comment = dto.comment;
+    author.updatedAt = new Date();
+    return author;
+  }
 
-    const author = await this.findOne(id);
-
-    // Удаление текущего фото если есть флаг removePhoto или новое фото
-    if (author.photo && (updateAuthorDto.removePhoto || photo)) {
-      const oldPhotoPath = path.join(process.cwd(), author.photo);
-      if (fs.existsSync(oldPhotoPath)) {
-        fs.unlinkSync(oldPhotoPath);
-      }
-      author.photo = null;
-    }
-
-    // Сохранение нового фото если есть
-    if (photo) {
-      const fileName = `${Date.now()}-${photo.originalname}`;
-      const filePath = path.join(this.uploadPath, fileName);
-      fs.writeFileSync(filePath, photo.buffer);
-      author.photo = `/uploads/authors/${fileName}`;
-    }
-
-    const updatedAuthor = {
-      ...author,
-      ...updateAuthorDto,
-      photo: author.photo,
-      updatedAt: new Date(),
-    };
-
-    return this.authorsRepository.save(updatedAuthor);
+  async save(author: Author, manager: EntityManager): Promise<AuthorDto> {
+    return this.toAuthorDto(await this.authors.save(author, manager));
   }
 
   async remove(id: string): Promise<void> {
-    const author = await this.findOne(id);
+    const photo = await this.db.transaction(async (manager) => {
+      const author = await this.requireAuthor(id, manager);
+      await this.authors.remove(author.id, manager);
+      return author.photo;
+    });
+    await this.removeUnusedPhoto(photo);
+  }
 
-    if (author.photo) {
-      const photoPath = path.join(process.cwd(), author.photo);
-      if (fs.existsSync(photoPath)) {
-        fs.unlinkSync(photoPath);
+  async savePhoto({ path, contentType }: UploadedFile): Promise<string | null> {
+    const name = randomUUID() + (extensions.get(contentType) ?? '.bin');
+    const folder = join('uploads', 'authors');
+    await mkdir(folder, { recursive: true });
+    try {
+      await copyFile(path, join(folder, name), constants.COPYFILE_EXCL);
+      return `/uploads/authors/${name}`;
+    } catch (error: unknown) {
+      if (
+        error &&
+        typeof error === 'object' &&
+        'code' in error &&
+        error.code === 'ENOENT'
+      ) {
+        return null;
       }
+      throw error;
     }
-
-    await this.authorsRepository.delete(id);
   }
 
-  async getStats(): Promise<{
-    total: number;
-  }> {
-    const total = await this.authorsRepository.count();
-
-    return {
-      total,
-    };
-  }
-
-  async searchByName(query: string): Promise<Author[]> {
-    return this.authorsRepository
-      .createQueryBuilder('author')
-      .where('author.fullName ILIKE :query', { query: `%${query}%` })
-      .orderBy('author.fullName', 'ASC')
-      .limit(10)
-      .getMany();
+  async removeUnusedPhoto(photo: string | null): Promise<void> {
+    if (!photo || !/^\/uploads\/authors\/[^/\\]+$/.test(photo)) return;
+    try {
+      if (!(await this.authors.usesPhoto(photo))) {
+        await rm(join(process.cwd(), photo), { force: true });
+      }
+    } catch (error: unknown) {
+      this.logger.warn(
+        'Не удалось удалить неиспользуемую фотографию автора',
+        error,
+      );
+    }
   }
 }

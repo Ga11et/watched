@@ -1,7 +1,10 @@
+import type { OpenAPIObject } from '@nestjs/swagger';
 import { randomUUID } from 'node:crypto';
+import { access, readdir, rm } from 'node:fs/promises';
 import request from 'supertest';
 import { Author } from '../../src/authors/entities/author.entity';
 import { Book } from '../../src/books/entities/book.entity';
+import { MediaFile } from '../../src/files/entities/media-file.entity';
 import { User, UserRole } from '../../src/users/entities/user.entity';
 import {
   type Actor,
@@ -132,6 +135,14 @@ describe('AuthorsController (e2e)', () => {
   });
   const clearComment = author('Jane Austen', { comment: 'Убрать' });
   const keepComment = author('Le Guin', { comment: 'Сохранить' });
+  const photoEdit = author('Mary Shelley');
+  const failedPhotoEdit = author('Margaret Atwood');
+  const rolledBackEdit = author('James Baldwin');
+  const photoDelete = author('Kurt Vonnegut');
+  const multipartEdit = author('Harper Lee');
+  const legacyEdit = author('Louisa May Alcott');
+  const deniedEdit = author('Virginia Woolf');
+  const arrayEdit = author('Toni Morrison');
 
   const invalidFields = [
     {
@@ -164,22 +175,28 @@ describe('AuthorsController (e2e)', () => {
       fields: { photo: '/uploads/authors/other.png' },
       error: validation('photo', 'property photo should not exist'),
     },
+    {
+      reason: 'URL вместо ID фотографии',
+      fields: { photoId: 'https://example.com/image.jpg' },
+      error: validation('photoId', 'photoId must be a UUID'),
+    },
+    {
+      reason: 'старый флаг удаления фото',
+      fields: { removePhoto: true },
+      error: validation('removePhoto', 'property removePhoto should not exist'),
+    },
   ];
   const invalidUpdates = [
     ...invalidFields,
     {
-      reason: 'строку вместо флага удаления фото',
-      fields: { removePhoto: 'true' },
-      error: validation('removePhoto', 'removePhoto must be a boolean value'),
+      reason: 'null вместо имени',
+      fields: { fullName: null },
+      error: validation('fullName', 'fullName must be a string'),
     },
-    ...['', '   ', null].map((fullName) => ({
+    ...['', '   '].map((fullName) => ({
       reason: `имя ${JSON.stringify(fullName)}`,
       fields: { fullName },
-      error: {
-        status: 422,
-        message: 'Произошла ошибка при обновлении автора',
-        violations: { fullName: 'Имя автора не может быть пустым' },
-      },
+      error: validation('fullName', 'Имя автора не может быть пустым'),
     })),
   ].map((row, index) => ({
     ...row,
@@ -194,6 +211,14 @@ describe('AuthorsController (e2e)', () => {
     editable,
     clearComment,
     keepComment,
+    photoEdit,
+    failedPhotoEdit,
+    rolledBackEdit,
+    photoDelete,
+    multipartEdit,
+    legacyEdit,
+    deniedEdit,
+    arrayEdit,
     ...writers.toReversed(),
     ...rejectedWrites.flatMap(({ forUpdate, forDelete }) => [
       forUpdate,
@@ -257,10 +282,238 @@ describe('AuthorsController (e2e)', () => {
       .auth(actors[role].token, { type: 'bearer' });
   }
 
+  async function uploadPhoto(
+    actor = actors.admin,
+    bytes: Buffer = PNG_IMAGE,
+    filename = 'portrait.png',
+  ): Promise<string> {
+    const response = await request(api.server)
+      .post('/files')
+      .auth(actor.token, { type: 'bearer' })
+      .attach('file', bytes, filename)
+      .expect(201);
+    return (response.body as { id: string }).id;
+  }
+
+  async function photoPath(id: string): Promise<string> {
+    const file = await api.db.getRepository(MediaFile).findOneByOrFail({ id });
+    return file.path;
+  }
+
+  function publicPhoto(body: unknown): string {
+    const { photo } = body as AuthorBody;
+    if (!photo) throw new Error('В ответе нет фотографии');
+    expect(photo).toMatch(/^\/uploads\/authors\/[a-f0-9-]{36}\.png$/);
+    return photo;
+  }
+
+  function editAuthor(id: string) {
+    return request(api.server)
+      .patch(`/authors/${id}`)
+      .auth(actors.admin.token, { type: 'bearer' });
+  }
+
   function expectCatalog(body: unknown) {
     expect(body).toHaveLength(catalog.length);
     expect(body).toEqual(expect.arrayContaining(catalog));
   }
+
+  describe('OpenAPI авторов', () => {
+    let document: OpenAPIObject;
+    const authorRef = { $ref: '#/components/schemas/AuthorDto' };
+    const statsRef = { $ref: '#/components/schemas/AuthorStatsDto' };
+    const errorRef = { $ref: '#/components/schemas/ApiErrorDto' };
+
+    beforeAll(async () => {
+      const response = await request(api.server).get('/api-json').expect(200);
+      document = response.body as OpenAPIObject;
+    });
+
+    it('описывает поиск, сортировку и лимит на единственном маршруте списка', () => {
+      expect(document.paths['/authors/search']).toBeUndefined();
+      expect(document.paths['/authors']?.get?.parameters).toMatchObject([
+        {
+          name: 'search',
+          in: 'query',
+          required: false,
+          schema: { type: 'string', pattern: '\\S' },
+        },
+        {
+          name: 'sortBy',
+          in: 'query',
+          required: false,
+          schema: { enum: ['fullName', 'createdAt'], default: 'fullName' },
+        },
+        {
+          name: 'sortOrder',
+          in: 'query',
+          required: false,
+          schema: { enum: ['ASC', 'DESC'], default: 'ASC' },
+        },
+        {
+          name: 'limit',
+          in: 'query',
+          required: false,
+          schema: {
+            type: 'integer',
+            minimum: 1,
+            maximum: Number.MAX_SAFE_INTEGER,
+          },
+        },
+      ]);
+    });
+
+    it.each([
+      { method: 'post', path: '/authors', dto: 'CreateAuthorDto' },
+      { method: 'patch', path: '/authors/{id}', dto: 'UpdateAuthorDto' },
+    ] as const)(
+      'описывает обязательность и допустимость null в $dto',
+      ({ method, path, dto }) => {
+        expect(document.paths[path]?.[method]?.requestBody).toEqual({
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: `#/components/schemas/${dto}` },
+            },
+          },
+        });
+        const schema = document.components?.schemas?.[dto];
+        if (method === 'post') {
+          expect(schema).toHaveProperty('required', ['fullName']);
+        } else {
+          expect(schema).not.toHaveProperty('required');
+        }
+        expect(schema).toMatchObject({
+          properties: {
+            fullName: { type: 'string', pattern: '\\S' },
+            comment: { type: 'string', nullable: true },
+            photoId: { type: 'string', format: 'uuid', nullable: true },
+          },
+        });
+        expect(schema).not.toHaveProperty('properties.fullName.nullable', true);
+        expect(schema).not.toHaveProperty('properties.photo');
+        expect(schema).not.toHaveProperty('properties.removePhoto');
+      },
+    );
+
+    it.each([
+      {
+        method: 'get',
+        path: '/authors',
+        status: 200,
+        schema: { type: 'array', items: authorRef },
+        errors: [422],
+      },
+      {
+        method: 'get',
+        path: '/authors/stats',
+        status: 200,
+        schema: statsRef,
+        errors: [],
+      },
+      {
+        method: 'get',
+        path: '/authors/{id}',
+        status: 200,
+        schema: authorRef,
+        errors: [404],
+      },
+      {
+        method: 'post',
+        path: '/authors',
+        status: 201,
+        schema: authorRef,
+        errors: [400, 403, 415, 422],
+      },
+      {
+        method: 'patch',
+        path: '/authors/{id}',
+        status: 200,
+        schema: authorRef,
+        errors: [400, 403, 404, 415, 422],
+      },
+      {
+        method: 'delete',
+        path: '/authors/{id}',
+        status: 204,
+        schema: null,
+        errors: [403, 404],
+      },
+    ] as const)(
+      'описывает Bearer, статус $status и схемы ответов $method $path',
+      ({ method, path, status, schema, errors }) => {
+        const operation = document.paths[path]?.[method];
+        expect(operation?.security).toEqual([{ bearer: [] }]);
+        if (path === '/authors/{id}') {
+          expect(operation?.parameters).toMatchObject([
+            {
+              name: 'id',
+              in: 'path',
+              required: true,
+              schema: { type: 'string', format: 'uuid' },
+            },
+          ]);
+        }
+        const responses = operation?.responses;
+        const success = responses?.[status];
+        if (schema) {
+          expect(success).toHaveProperty('content', {
+            'application/json': { schema },
+          });
+        } else {
+          expect(success).toBeDefined();
+          expect(success).not.toHaveProperty('content');
+          expect(responses?.[200]).toBeUndefined();
+        }
+        for (const code of [401, ...errors, 500]) {
+          expect(responses?.[code]).toHaveProperty('content', {
+            'application/json': { schema: errorRef },
+          });
+        }
+      },
+    );
+
+    it.each(['AuthorDto', 'BookAuthorDto'])(
+      'описывает все поля, допустимость null и формат дат в %s',
+      (dto) => {
+        const schema = document.components?.schemas?.[dto];
+        expect(schema).toHaveProperty(
+          'required',
+          expect.arrayContaining([
+            'id',
+            'fullName',
+            'photo',
+            'comment',
+            'createdAt',
+            'updatedAt',
+          ]),
+        );
+        expect(schema).toMatchObject({
+          properties: {
+            id: { type: 'string', format: 'uuid' },
+            fullName: { type: 'string' },
+            photo: { type: 'string', nullable: true },
+            comment: { type: 'string', nullable: true },
+            createdAt: { type: 'string', format: 'date-time' },
+            updatedAt: { type: 'string', format: 'date-time' },
+          },
+        });
+        expect(schema).not.toHaveProperty('properties.books');
+        expect(schema).not.toHaveProperty('properties.photoId');
+      },
+    );
+
+    it('описывает total как обязательное неотрицательное целое', () => {
+      expect(document.components?.schemas?.AuthorStatsDto).toMatchObject({
+        required: ['total'],
+        properties: { total: { type: 'integer', minimum: 0 } },
+      });
+    });
+
+    it('исключает PUT из контракта', () => {
+      expect(document.paths['/authors/{id}']?.put).toBeUndefined();
+    });
+  });
 
   describe('GET /authors', () => {
     checkReadAccess('/authors');
@@ -287,7 +540,7 @@ describe('AuthorsController (e2e)', () => {
       {
         order: 'по имени по убыванию',
         query: { sortBy: 'fullName', sortOrder: 'DESC', limit: 2 },
-        expected: [removable, writers[10]],
+        expected: [removable, ...writers.slice(-1)],
       },
       {
         order: 'от самого раннего',
@@ -311,21 +564,69 @@ describe('AuthorsController (e2e)', () => {
     );
 
     it.each([
-      { limit: '0' },
-      { limit: '-1' },
-      { limit: 'abc' },
-      { sortBy: 'unknown' },
-    ])(
-      'возвращает весь справочник при неподдерживаемом параметре %j',
-      async (query) => {
-        const response = await request(api.server)
-          .get('/authors')
-          .auth(actors.user.token, { type: 'bearer' })
-          .query(query)
-          .expect(200);
-        expectCatalog(response.body);
+      {
+        query: { limit: '0' },
+        error: validation('limit', 'limit must not be less than 1'),
       },
-    );
+      ...['-1', 'abc', '1abc', '2.5', '1e2', '', ['1', '2']].map((limit) => ({
+        query: { limit },
+        error: validation('limit', 'limit must be an integer number'),
+      })),
+      {
+        query: { limit: '9007199254740992' },
+        error: validation(
+          'limit',
+          'limit must not be greater than 9007199254740991',
+        ),
+      },
+      {
+        query: { sortBy: 'unknown' },
+        error: validation(
+          'sortBy',
+          'sortBy must be one of the following values: fullName, createdAt',
+        ),
+      },
+      {
+        query: { sortOrder: 'desc' },
+        error: validation(
+          'sortOrder',
+          'sortOrder must be one of the following values: ASC, DESC',
+        ),
+      },
+      {
+        query: { q: 'Writer' },
+        error: validation('q', 'property q should not exist'),
+      },
+      {
+        query: { search: ['Neil', 'Terry'] },
+        error: validation('search', 'search must be a string'),
+      },
+      {
+        query: { search: '   ' },
+        error: validation('search', 'Строка поиска не может быть пустой'),
+      },
+    ])('отклоняет недопустимые параметры $query', async ({ query, error }) => {
+      await request(api.server)
+        .get('/authors')
+        .auth(actors.user.token, { type: 'bearer' })
+        .query(query)
+        .expect(422, error);
+    });
+
+    it('возвращает ошибки всех неверных параметров', async () => {
+      await request(api.server)
+        .get('/authors')
+        .auth(actors.admin.token, { type: 'bearer' })
+        .query({ search: '', limit: '0' })
+        .expect(422, {
+          status: 422,
+          message: 'Строка поиска не может быть пустой',
+          violations: {
+            search: 'Строка поиска не может быть пустой',
+            limit: 'limit must not be less than 1',
+          },
+        });
+    });
   });
 
   describe('GET /authors/stats', () => {
@@ -342,34 +643,61 @@ describe('AuthorsController (e2e)', () => {
     );
   });
 
-  describe('GET /authors/search', () => {
-    checkReadAccess('/authors/search?q=Strugatsky');
+  describe('GET /authors с поиском по имени', () => {
+    checkReadAccess('/authors?search=Strugatsky');
 
     it.each(readers)(
       'для роли %s ищет подстроку без учёта регистра только в имени',
       async (role) => {
         await request(api.server)
-          .get('/authors/search')
+          .get('/authors')
           .auth(actors[role].token, { type: 'bearer' })
-          .query({ q: 'rUgAt' })
+          .query({ search: 'rUgAt' })
           .expect(200, [arkady, boris]);
       },
     );
 
-    it('возвращает первые десять совпадений по алфавиту', async () => {
+    it('без limit возвращает все совпадения по алфавиту, в том числе после десятого', async () => {
       await request(api.server)
-        .get('/authors/search')
+        .get('/authors')
         .auth(actors.user.token, { type: 'bearer' })
-        .query({ q: 'Writer' })
-        .expect(200, writers.slice(0, 10));
+        .query({ search: 'Writer' })
+        .expect(200, writers);
     });
 
-    it('возвращает пустой массив при отсутствии совпадений', async () => {
+    it('применяет сортировку и лимит к отфильтрованным авторам', async () => {
       await request(api.server)
-        .get('/authors/search')
+        .get('/authors')
+        .auth(actors.user.token, { type: 'bearer' })
+        .query({ search: 'Writer', sortOrder: 'DESC', limit: 2 })
+        .expect(200, writers.toReversed().slice(0, 2));
+    });
+
+    it('при одинаковой дате создания упорядочивает совпадения по ID', async () => {
+      const byId = writers.toSorted((a, b) => a.id.localeCompare(b.id));
+      await request(api.server)
+        .get('/authors')
         .auth(actors.guest.token, { type: 'bearer' })
-        .query({ q: 'Нет такого автора' })
-        .expect(200, []);
+        .query({ search: 'Writer', sortBy: 'createdAt' })
+        .expect(200, byId);
+    });
+
+    it.each(['Нет такого автора', '%', '_'])(
+      'ищет подстроку %j буквально',
+      async (search) => {
+        await request(api.server)
+          .get('/authors')
+          .auth(actors.guest.token, { type: 'bearer' })
+          .query({ search })
+          .expect(200, []);
+      },
+    );
+
+    it('не обслуживает старый адрес поиска', async () => {
+      await request(api.server)
+        .get('/authors/search?q=Writer')
+        .auth(actors.user.token, { type: 'bearer' })
+        .expect(404);
     });
   });
 
@@ -396,7 +724,14 @@ describe('AuthorsController (e2e)', () => {
     const comment = 'Классик';
 
     afterEach(async () => {
-      await api.db.getRepository(Author).delete({ fullName });
+      const authors = api.db.getRepository(Author);
+      const created = await authors.findBy({ fullName });
+      await authors.delete({ fullName });
+      for (const { photo } of created) {
+        if (photo?.startsWith('/uploads/authors/')) {
+          await rm(photo.slice(1), { force: true });
+        }
+      }
     });
 
     it.each(rejectedWrites)(
@@ -406,9 +741,9 @@ describe('AuthorsController (e2e)', () => {
           .send({ fullName })
           .expect(error.status, error);
         await request(api.server)
-          .get('/authors/search')
+          .get('/authors')
           .auth(actors.admin.token, { type: 'bearer' })
-          .query({ q: fullName })
+          .query({ search: fullName })
           .expect(200, []);
       },
     );
@@ -443,28 +778,164 @@ describe('AuthorsController (e2e)', () => {
       await readAuthor(created.id).expect(200, created);
     });
 
-    it('публикует загруженное администратором фото по адресу из карточки', async () => {
+    it('принимает null для комментария и фотографии', async () => {
       const response = await request(api.server)
         .post('/authors')
         .auth(actors.admin.token, { type: 'bearer' })
-        .field('fullName', fullName)
-        .attach('photo', PNG_IMAGE, 'author-portrait.png')
+        .send({ fullName, comment: null, photoId: null })
         .expect(201);
-      const created = response.body as AuthorBody & { photo: string };
-      expect(created.photo).toMatch(/^\/uploads\/authors\/[^/]+\.png$/);
-      expect(created).toEqual({
+      expect(response.body).toEqual({
         id: uuid,
         fullName,
         comment: null,
-        photo: created.photo,
+        photo: null,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      });
+    });
+
+    it('отклоняет загрузку фотографии вместе с карточкой', async () => {
+      await request(api.server)
+        .post('/authors')
+        .auth(actors.admin.token, { type: 'bearer' })
+        .field('fullName', fullName)
+        .attach('photo', PNG_IMAGE, 'portrait.png')
+        .expect(415);
+    });
+
+    it.each([
+      { filename: 'photo.jpg', bytes: PNG_IMAGE, type: 'image/jpeg' },
+      {
+        filename: 'partial.png',
+        bytes: PNG_IMAGE.subarray(0, 48),
+        type: 'image/png',
+      },
+      {
+        filename: 'photo.webp',
+        bytes: Buffer.from('original'),
+        type: 'image/webp',
+      },
+      {
+        filename: 'photo.gif',
+        bytes: Buffer.from(
+          'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==',
+          'base64',
+        ),
+        type: 'image/gif',
+      },
+      {
+        filename: 'page.html',
+        bytes: Buffer.from('<p>file</p>'),
+        type: 'application/octet-stream',
+      },
+      {
+        filename: 'empty.bin',
+        bytes: Buffer.alloc(0),
+        type: 'application/octet-stream',
+      },
+    ])(
+      'публикует исходные байты $filename под новым именем',
+      async ({ filename, bytes, type }) => {
+        const photoId = await uploadPhoto(actors.admin, bytes, filename);
+        const response = await request(api.server)
+          .post('/authors')
+          .auth(actors.admin.token, { type: 'bearer' })
+          .send({ fullName, photoId })
+          .expect(201);
+        const { photo } = response.body as AuthorBody;
+        if (!photo) throw new Error('В ответе нет фотографии');
+        expect(photo).toMatch(/^\/uploads\/authors\/[a-f0-9-]{36}\.[a-z]+$/);
+        expect(photo).not.toContain(photoId);
+        await request(api.server)
+          .get(photo)
+          .expect('Content-Type', type)
+          .expect('Content-Length', String(bytes.length))
+          .expect(200, bytes);
+      },
+    );
+
+    it('позволяет заново использовать загрузку после исправления формы', async () => {
+      const photoId = await uploadPhoto();
+      const create = (name: string) =>
+        request(api.server)
+          .post('/authors')
+          .auth(actors.admin.token, { type: 'bearer' })
+          .send({ fullName: name, photoId });
+      await create('').expect(422);
+      await request(api.server).get(`/files/${photoId}`).expect(404);
+      const response = await create(fullName).expect(201);
+      const created = response.body as AuthorBody;
+      expect(created).toEqual({
+        id: uuid,
+        fullName,
+        photo: publicPhoto(created),
+        comment: null,
         createdAt: timestamp,
         updatedAt: timestamp,
       });
       await readAuthor(created.id).expect(200, created);
+      await request(api.server).get(`/files/${photoId}`).expect(404);
       await request(api.server)
-        .get(created.photo)
-        .expect('Content-Type', 'image/png')
+        .get(publicPhoto(created))
         .expect(200, PNG_IMAGE);
+    });
+
+    it('при одновременном создании двух авторов привязывает загрузку ровно один раз', async () => {
+      const photoId = await uploadPhoto();
+      const create = () =>
+        request(api.server)
+          .post('/authors')
+          .auth(actors.admin.token, { type: 'bearer' })
+          .send({ fullName, photoId });
+      const original = await photoPath(photoId);
+      const results = await Promise.all([create(), create()]);
+      expect(results.map((response) => response.status).sort()).toEqual([
+        201, 422,
+      ]);
+      expect(results.find((res) => res.status === 422)?.body).toEqual(
+        validation('photoId', 'Фотография недоступна'),
+      );
+      await expect(access(original)).rejects.toMatchObject({ code: 'ENOENT' });
+      await create().expect(
+        422,
+        validation('photoId', 'Фотография недоступна'),
+      );
+      const list = await request(api.server)
+        .get('/authors')
+        .query({ search: fullName })
+        .auth(actors.user.token, { type: 'bearer' })
+        .expect(200);
+      expect(list.body).toEqual([
+        expect.objectContaining({
+          fullName,
+          photo: publicPhoto(results.find((res) => res.status === 201)?.body),
+        }),
+      ]);
+    });
+
+    it.each([
+      'чужой',
+      'просроченный',
+      'неизвестный',
+      'утраченный на диске',
+    ] as const)('одинаково отклоняет %s ID фотографии', async (kind) => {
+      const photoId =
+        kind === 'неизвестный'
+          ? MISSING_ID
+          : await uploadPhoto(kind === 'чужой' ? actors.user : actors.admin);
+      if (kind === 'просроченный') {
+        await api.db
+          .getRepository(MediaFile)
+          .update(photoId, { expiresAt: new Date(0) });
+      }
+      if (kind === 'утраченный на диске') {
+        await rm(await photoPath(photoId));
+      }
+      await request(api.server)
+        .post('/authors')
+        .auth(actors.admin.token, { type: 'bearer' })
+        .send({ fullName, photoId })
+        .expect(422, validation('photoId', 'Фотография недоступна'));
     });
 
     it.each(invalidFields)('отклоняет $reason', async ({ fields, error }) => {
@@ -506,19 +977,42 @@ describe('AuthorsController (e2e)', () => {
         .post('/authors')
         .auth(actors.admin.token, { type: 'bearer' })
         .send({ fullName: value })
-        .expect(422, {
-          status: 422,
-          message: 'Произошла ошибка при создании автора',
-          violations: { fullName: 'Имя автора обязательно' },
-        });
+        .expect(422, validation('fullName', 'Имя автора не может быть пустым'));
     });
   });
 
-  describe('PUT /authors/:id', () => {
+  describe('PATCH /authors/:id', () => {
+    it('не изменяет автора через прежний PUT', async () => {
+      await request(api.server)
+        .put(`/authors/${legacyEdit.id}`)
+        .auth(actors.admin.token, { type: 'bearer' })
+        .send({ fullName: 'Подмена' })
+        .expect(404);
+      await readAuthor(legacyEdit.id).expect(200, legacyEdit);
+    });
+
+    it('проверяет право записи до валидации полей', async () => {
+      await request(api.server)
+        .patch(`/authors/${deniedEdit.id}`)
+        .auth(actors.user.token, { type: 'bearer' })
+        .send({ fullName: null })
+        .expect(403, {
+          status: 403,
+          message: 'Admin access required',
+          violations: {},
+        });
+      await readAuthor(deniedEdit.id).expect(200, deniedEdit);
+    });
+
+    it('отклоняет массив вместо объекта без изменения карточки', async () => {
+      await editAuthor(arrayEdit.id).send([]).expect(422);
+      await readAuthor(arrayEdit.id).expect(200, arrayEdit);
+    });
+
     it.each(rejectedWrites)(
       'не изменяет автора $reason',
       async ({ authorize, error, forUpdate }) => {
-        await authorize(request(api.server).put(`/authors/${forUpdate.id}`))
+        await authorize(request(api.server).patch(`/authors/${forUpdate.id}`))
           .send({ fullName: 'Подмена' })
           .expect(error.status, error);
         await readAuthor(forUpdate.id).expect(200, forUpdate);
@@ -543,38 +1037,132 @@ describe('AuthorsController (e2e)', () => {
       },
     ])('по запросу администратора $result', async ({ original, fields }) => {
       try {
-        const response = await request(api.server)
-          .put(`/authors/${original.id}`)
-          .auth(actors.admin.token, { type: 'bearer' })
-          .send(fields)
-          .expect(200);
-        // В ответе PUT пропущенное имя отсутствует, а пропущенный комментарий равен null.
+        const response = await editAuthor(original.id).send(fields).expect(200);
         expect(response.body).toEqual({
-          id: original.id,
-          photo: original.photo,
-          comment: null,
+          ...original,
           ...fields,
-          createdAt: original.createdAt,
           updatedAt: timestamp,
         });
         const { updatedAt } = response.body as Pick<AuthorBody, 'updatedAt'>;
         expect(updatedAt).not.toBe(original.updatedAt);
-        await readAuthor(original.id).expect(200, {
-          ...original,
-          ...fields,
-          updatedAt,
-        });
+        await readAuthor(original.id).expect(200, response.body);
       } finally {
         await saveAuthors(original);
+      }
+    });
+
+    it('отклоняет multipart без изменения автора', async () => {
+      await editAuthor(multipartEdit.id)
+        .field('fullName', 'Подмена')
+        .expect(415);
+      await readAuthor(multipartEdit.id).expect(200, multipartEdit);
+    });
+
+    it('сохраняет фото при пропуске, меняет его по ID и снимает по null', async () => {
+      const { id } = photoEdit;
+      const first = await uploadPhoto();
+      const second = await uploadPhoto();
+      const firstPath = await photoPath(first);
+      const secondPath = await photoPath(second);
+      try {
+        const initial = await editAuthor(id)
+          .send({ photoId: first })
+          .expect(200);
+        const firstUrl = publicPhoto(initial.body);
+        const kept = await editAuthor(id)
+          .send({ comment: 'Новый комментарий' })
+          .expect(200);
+        expect(kept.body).toHaveProperty('photo', firstUrl);
+        const changed = await editAuthor(id)
+          .send({ photoId: second })
+          .expect(200);
+        const secondUrl = publicPhoto(changed.body);
+        expect(secondUrl).not.toBe(firstUrl);
+        await request(api.server).get(firstUrl).expect(404);
+        await expect(access(firstPath)).rejects.toMatchObject({
+          code: 'ENOENT',
+        });
+        await request(api.server).get(secondUrl).expect(200, PNG_IMAGE);
+        const cleared = await editAuthor(id)
+          .send({ photoId: null })
+          .expect(200);
+        expect(cleared.body).toHaveProperty('photo', null);
+        await readAuthor(id).expect(200, cleared.body);
+        await request(api.server)
+          .get(secondUrl)
+          .set('If-None-Match', '*')
+          .expect(404);
+        await expect(access(secondPath)).rejects.toMatchObject({
+          code: 'ENOENT',
+        });
+      } finally {
+        await saveAuthors(photoEdit);
+      }
+    });
+
+    it('при недоступной загрузке не изменяет имя или прежнее фото', async () => {
+      const { id } = failedPhotoEdit;
+      const photoId = await uploadPhoto();
+      try {
+        const saved = await editAuthor(id).send({ photoId }).expect(200);
+        await editAuthor(id)
+          .send({ fullName: 'Подмена', photoId: MISSING_ID })
+          .expect(422, validation('photoId', 'Фотография недоступна'));
+        await readAuthor(id).expect(200, saved.body);
+        await request(api.server)
+          .get(publicPhoto(saved.body))
+          .expect(200, PNG_IMAGE);
+      } finally {
+        await editAuthor(id).send({ photoId: null });
+        await saveAuthors(failedPhotoEdit);
+      }
+    });
+
+    it('при отказе БД сохраняет прежнее фото и позволяет повторить замену с тем же ID', async () => {
+      const { id } = rolledBackEdit;
+      const previous = await uploadPhoto();
+      const next = await uploadPhoto();
+      const saved = await editAuthor(id)
+        .send({ photoId: previous })
+        .expect(200);
+      const before = new Set(await readdir('uploads/authors'));
+      // Имя уже занято. PostgreSQL проверит ограничение только на COMMIT.
+      await api.db
+        .query(`ALTER TABLE "author" ADD CONSTRAINT test_reject_author_write
+        UNIQUE ("fullName") DEFERRABLE INITIALLY DEFERRED`);
+      try {
+        await editAuthor(id)
+          .send({ fullName: neil.fullName, photoId: next })
+          .expect(500, {
+            status: 500,
+            message: 'Internal server error',
+            violations: {},
+          });
+        await readAuthor(id).expect(200, saved.body);
+        await request(api.server)
+          .get(publicPhoto(saved.body))
+          .expect(200, PNG_IMAGE);
+        expect(new Set(await readdir('uploads/authors'))).toEqual(before);
+        await request(api.server).get(`/files/${next}`).expect(404);
+        const retried = await editAuthor(id)
+          .send({ photoId: next })
+          .expect(200);
+        await request(api.server)
+          .get(publicPhoto(retried.body))
+          .expect(200, PNG_IMAGE);
+      } finally {
+        await api.db.query(
+          'ALTER TABLE "author" DROP CONSTRAINT test_reject_author_write',
+        );
+        await editAuthor(id).send({ photoId: null });
+        await saveAuthors(rolledBackEdit);
       }
     });
 
     it.each(invalidUpdates)(
       'отклоняет $reason без изменения карточки',
       async ({ fields, error, original }) => {
-        await request(api.server)
-          .put(`/authors/${original.id}`)
-          .auth(actors.admin.token, { type: 'bearer' })
+        await editAuthor(original.id)
           .send({ comment: 'Подмена', ...fields })
           .expect(422, error);
         await readAuthor(original.id).expect(200, original);
@@ -582,15 +1170,39 @@ describe('AuthorsController (e2e)', () => {
     );
 
     it.each(missingIds)('сообщает об отсутствии автора с ID %s', async (id) => {
-      await request(api.server)
-        .put(`/authors/${id}`)
-        .auth(actors.admin.token, { type: 'bearer' })
+      await editAuthor(id)
         .send({ fullName: 'Новое имя' })
         .expect(404, notFound(id));
+    });
+
+    it('проверяет существование автора до получения временного файла', async () => {
+      await editAuthor(MISSING_ID)
+        .send({ photoId: MISSING_ID })
+        .expect(404, notFound(MISSING_ID));
     });
   });
 
   describe('DELETE /authors/:id', () => {
+    it('закрывает публичный доступ к фотографии после удаления автора', async () => {
+      const photoId = await uploadPhoto();
+      const path = await photoPath(photoId);
+      try {
+        const saved = await editAuthor(photoDelete.id)
+          .send({ photoId })
+          .expect(200);
+        const url = publicPhoto(saved.body);
+        await request(api.server).get(url).expect(200, PNG_IMAGE);
+        await request(api.server)
+          .delete(`/authors/${photoDelete.id}`)
+          .auth(actors.admin.token, { type: 'bearer' })
+          .expect(204, '');
+        await request(api.server).get(url).expect(404);
+        await expect(access(path)).rejects.toMatchObject({ code: 'ENOENT' });
+      } finally {
+        await saveAuthors(photoDelete);
+      }
+    });
+
     it.each(rejectedWrites)(
       'не удаляет автора $reason',
       async ({ authorize, error, forDelete }) => {
@@ -603,10 +1215,11 @@ describe('AuthorsController (e2e)', () => {
 
     it('удаляет автора по запросу администратора и возвращает пустое тело', async () => {
       try {
-        await request(api.server)
+        const response = await request(api.server)
           .delete(`/authors/${removable.id}`)
           .auth(actors.admin.token, { type: 'bearer' })
-          .expect(200, '');
+          .expect(204, '');
+        expect(response.headers).not.toHaveProperty('content-type');
         await readAuthor(removable.id).expect(404, notFound(removable.id));
       } finally {
         await saveAuthors(removable);
@@ -628,7 +1241,7 @@ describe('AuthorsController (e2e)', () => {
         await request(api.server)
           .delete(`/authors/${terry.id}`)
           .auth(actors.admin.token, { type: 'bearer' })
-          .expect(200, '');
+          .expect(204, '');
         await readAuthor(terry.id).expect(404, notFound(terry.id));
         const after = await readBook();
         expect(after.body).toMatchObject({
