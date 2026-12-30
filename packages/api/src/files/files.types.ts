@@ -1,4 +1,4 @@
-export interface TakeUploadInput {
+export interface UploadRef {
   readonly fileId: string;
   readonly ownerId: string;
 }

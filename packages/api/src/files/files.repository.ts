@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, LessThanOrEqual, Repository } from 'typeorm';
 import { MediaFile } from './entities/media-file.entity';
-import type { TakeUploadInput } from './files.types';
+import type { UploadRef } from './files.types';
 
 @Injectable()
 export class FilesRepository {
@@ -18,20 +18,24 @@ export class FilesRepository {
     return file.id;
   }
 
-  findOneForUpdate(
-    filter: TakeUploadInput | { readonly expiredBy: Date },
+  findByIdForUpdate(
+    { fileId, ownerId }: UploadRef,
     manager: EntityManager,
   ): Promise<MediaFile | null> {
-    const cleanup = 'expiredBy' in filter;
     return manager.findOne(MediaFile, {
-      where: cleanup
-        ? { expiresAt: LessThanOrEqual(filter.expiredBy) }
-        : { id: filter.fileId, ownerId: filter.ownerId },
-      ...(cleanup && { order: { expiresAt: 'ASC' } }),
-      lock: {
-        mode: 'pessimistic_write',
-        ...(cleanup && { onLocked: 'skip_locked' }),
-      },
+      where: { id: fileId, ownerId },
+      lock: { mode: 'pessimistic_write' },
+    });
+  }
+
+  findExpiredForUpdate(
+    expiredBy: Date,
+    manager: EntityManager,
+  ): Promise<MediaFile | null> {
+    return manager.findOne(MediaFile, {
+      where: { expiresAt: LessThanOrEqual(expiredBy) },
+      order: { expiresAt: 'ASC' },
+      lock: { mode: 'pessimistic_write', onLocked: 'skip_locked' },
     });
   }
 

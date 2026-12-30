@@ -13,7 +13,7 @@ import {
   UPLOAD_LIFETIME_MS,
 } from './files.constants';
 import { FilesRepository } from './files.repository';
-import type { TakeUploadInput, UploadedFile } from './files.types';
+import type { UploadRef, UploadedFile } from './files.types';
 
 @Injectable()
 export class FilesService {
@@ -49,14 +49,11 @@ export class FilesService {
   }
 
   async take(
-    { fileId, ownerId }: TakeUploadInput,
+    ref: UploadRef,
     manager: EntityManager,
   ): Promise<UploadedFile | null> {
-    if (!isUuid(fileId)) return null;
-    const file = await this.files.findOneForUpdate(
-      { fileId, ownerId },
-      manager,
-    );
+    if (!isUuid(ref.fileId)) return null;
+    const file = await this.files.findByIdForUpdate(ref, manager);
     if (!file || file.expiresAt.getTime() <= Date.now()) return null;
 
     await this.files.remove(file.id, manager);
@@ -80,7 +77,7 @@ export class FilesService {
     let deleted = 0;
     while (true) {
       const removed = await this.db.transaction(async (manager) => {
-        const file = await this.files.findOneForUpdate({ expiredBy }, manager);
+        const file = await this.files.findExpiredForUpdate(expiredBy, manager);
         if (!file) return false;
         await rm(file.path, { force: true });
         await this.files.remove(file.id, manager);
