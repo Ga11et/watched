@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import type { EntityManager } from 'typeorm';
 import { isUuid } from '../common/utils/uuid.util';
 import type { UploadedFile } from '../files/files.types';
+import { toDeveloperGameDto } from '../games/games.mapper';
 import { DevelopersRepository } from './developers.repository';
 import type { ListDevelopersQueryDto } from './dto/query/list-developers-query.dto';
 import type { DeveloperDetailsDto } from './dto/response/developer-details.dto';
@@ -21,11 +22,6 @@ const extensions = new Map([
   ['image/webp', '.webp'],
   ['image/avif', '.avif'],
 ]);
-
-// PostgreSQL date загружается как YYYY-MM-DD, хотя Game объявляет Date.
-function calendarDate(value: string | Date | null): string | null {
-  return value instanceof Date ? value.toISOString().slice(0, 10) : value;
-}
 
 @Injectable()
 export class DevelopersService {
@@ -65,17 +61,7 @@ export class DevelopersService {
 
     return {
       ...this.toDeveloperDto(developer),
-      games: developer.games.map((game) => ({
-        id: game.id,
-        title: game.title,
-        completionDate: calendarDate(game.completionDate),
-        playTimeHours: game.playTimeHours,
-        comment: game.comment,
-        rating: game.rating,
-        cover: game.cover,
-        createdAt: game.createdAt.toISOString(),
-        updatedAt: game.updatedAt.toISOString(),
-      })),
+      games: developer.games.map(toDeveloperGameDto),
     };
   }
 

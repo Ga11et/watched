@@ -11,7 +11,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Publisher } from '../../publishers/entities/publisher.entity';
 import { GamePublisherDto } from '../../publishers/dto/response/game-publisher.dto';
 import { Developer } from '../../developers/entities/developer.entity';
-import { GameDeveloperDto } from '../dto/response/game-developer.dto';
+import { GameDeveloperDto } from '../../developers/dto/response/game-developer.dto';
 
 @Entity()
 export class Game {

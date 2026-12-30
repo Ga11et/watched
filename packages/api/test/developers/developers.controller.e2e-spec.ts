@@ -345,7 +345,7 @@ describe('DevelopersController (e2e)', () => {
         ...game,
         createdAt: new Date(game.createdAt),
         updatedAt: new Date(game.updatedAt),
-        developers: [{ id: keepComment.id }],
+        developers: [{ id: keepComment.id }, { id: beacon.id }],
       })),
     );
   });
@@ -579,7 +579,7 @@ describe('DevelopersController (e2e)', () => {
       },
     );
 
-    it.each(['DeveloperDto', 'DeveloperDetailsDto', 'GameDeveloperDto'])(
+    it.each(['DeveloperDto', 'DeveloperDetailsDto'])(
       'описывает все поля, допустимость null и формат дат в %s',
       (dto) => {
         const schema = document.components?.schemas?.[dto];
@@ -604,52 +604,68 @@ describe('DevelopersController (e2e)', () => {
             updatedAt: { type: 'string', format: 'date-time' },
           },
         });
-        if (dto === 'DeveloperDetailsDto') {
-          expect(schema).toHaveProperty(
-            'required',
-            expect.arrayContaining(['games']),
-          );
-          expect(schema).toMatchObject({
-            properties: {
-              games: {
-                type: 'array',
-                items: { $ref: '#/components/schemas/DeveloperGameDto' },
-              },
-            },
-          });
-        } else {
-          expect(schema).not.toHaveProperty('properties.games');
-        }
         expect(schema).not.toHaveProperty('properties.photoId');
       },
     );
 
-    it('описывает разработчиков в Games через локальный DTO без игр', () => {
-      expect(document.components?.schemas?.Game).toHaveProperty(
-        'properties.developers.items',
-        { $ref: '#/components/schemas/GameDeveloperDto' },
-      );
-    });
-
-    it('описывает поля игр в карточке без обратных ссылок', () => {
-      const schema = document.components?.schemas?.DeveloperGameDto;
-      expect(schema).toHaveProperty(
+    it('требует массив DeveloperGameDto только в карточке разработчика', () => {
+      const schemas = document.components?.schemas;
+      expect(schemas?.DeveloperDto).not.toHaveProperty('properties.games');
+      expect(schemas?.DeveloperDetailsDto).toHaveProperty(
         'required',
-        expect.arrayContaining(Object.keys(observatory)),
+        expect.arrayContaining(['games']),
       );
-      expect(schema).toMatchObject({
+      expect(schemas?.DeveloperDetailsDto).toMatchObject({
         properties: {
-          id: { type: 'string', format: 'uuid' },
-          title: { type: 'string' },
-          completionDate: { type: 'string', format: 'date', nullable: true },
-          playTimeHours: { type: 'number', nullable: true },
-          comment: { type: 'string', nullable: true },
-          rating: { type: 'integer', nullable: true },
-          cover: { type: 'string', nullable: true },
-          createdAt: { type: 'string', format: 'date-time' },
-          updatedAt: { type: 'string', format: 'date-time' },
+          games: {
+            type: 'array',
+            items: { $ref: '#/components/schemas/DeveloperGameDto' },
+          },
         },
       });
+    });
+
+    it('описывает разработчика в игре отдельной схемой без обратных ссылок', () => {
+      const schemas = document.components?.schemas;
+      expect(schemas?.Game).toHaveProperty('properties.developers.items', {
+        $ref: '#/components/schemas/GameDeveloperDto',
+      });
+      const schema = schemas?.GameDeveloperDto;
+      const properties = {
+        id: { type: 'string', format: 'uuid' },
+        fullName: { type: 'string' },
+        photo: { type: 'string', nullable: true },
+        comment: { type: 'string', nullable: true },
+        createdAt: { type: 'string', format: 'date-time' },
+        updatedAt: { type: 'string', format: 'date-time' },
+      };
+      expect(schema).toHaveProperty(
+        'required',
+        expect.arrayContaining(Object.keys(properties)),
+      );
+      expect(schema).toMatchObject({ properties });
+      expect(schema).not.toHaveProperty('properties.games');
+      expect(schema).not.toHaveProperty('properties.photoId');
+    });
+
+    it('описывает календарную дату, числа и обязательные поля вложенной игры без обратных ссылок', () => {
+      const schema = document.components?.schemas?.DeveloperGameDto;
+      const properties = {
+        id: { type: 'string', format: 'uuid' },
+        title: { type: 'string' },
+        completionDate: { type: 'string', format: 'date', nullable: true },
+        playTimeHours: { type: 'number', nullable: true },
+        comment: { type: 'string', nullable: true },
+        rating: { type: 'integer', nullable: true },
+        cover: { type: 'string', nullable: true },
+        createdAt: { type: 'string', format: 'date-time' },
+        updatedAt: { type: 'string', format: 'date-time' },
+      };
+      expect(schema).toHaveProperty(
+        'required',
+        expect.arrayContaining(Object.keys(properties)),
+      );
+      expect(schema).toMatchObject({ properties });
       expect(schema).not.toHaveProperty('properties.developers');
       expect(schema).not.toHaveProperty('properties.publishers');
     });
@@ -669,13 +685,16 @@ describe('DevelopersController (e2e)', () => {
   describe('GET /developers', () => {
     checkReadAccess('/developers');
 
-    it.each(readers)('возвращает весь справочник для роли %s', async (role) => {
-      const response = await request(api.server)
-        .get('/developers')
-        .auth(actors[role].token, { type: 'bearer' })
-        .expect(200);
-      expectCatalog(response.body);
-    });
+    it.each(readers)(
+      'возвращает весь справочник без игр для роли %s',
+      async (role) => {
+        const response = await request(api.server)
+          .get('/developers')
+          .auth(actors[role].token, { type: 'bearer' })
+          .expect(200);
+        expectCatalog(response.body);
+      },
+    );
 
     it.each([
       {
@@ -878,6 +897,13 @@ describe('DevelopersController (e2e)', () => {
         });
       },
     );
+
+    it('возвращает игры по ID и различает нули и null в их полях', async () => {
+      await readDeveloper(beacon.id).expect(200, {
+        ...beacon,
+        games: [prologue, expedition],
+      });
+    });
 
     it('возвращает пустой массив игр для разработчика без связей', async () => {
       await readDeveloper(aster.id).expect(200, { ...aster, games: [] });

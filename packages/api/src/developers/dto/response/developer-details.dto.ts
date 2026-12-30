@@ -1,6 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { DeveloperGameDto } from '../../../games/dto/response/developer-game.dto';
 import { DeveloperDto } from './developer.dto';
-import { DeveloperGameDto } from './developer-game.dto';
 
 export class DeveloperDetailsDto extends DeveloperDto {
   @ApiProperty({
