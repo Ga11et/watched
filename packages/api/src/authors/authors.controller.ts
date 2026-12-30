@@ -198,11 +198,11 @@ export class AuthorsController {
   @ApiNotFoundResponse({ type: ApiErrorDto, description: 'Автор не найден' })
   async remove(@Param() { id }: AuthorIdParamsDto): Promise<void> {
     const result = await this.deleteAuthor.execute(id);
-    if (result.status !== 'error') return;
-
-    if (result.details.code === 'author_not_found') {
-      throw new NotFoundException(result.message);
+    if (result.status === 'error') {
+      if (result.details.code === 'author_not_found') {
+        throw new NotFoundException(result.message);
+      }
+      throw new InternalServerErrorException('Internal server error');
     }
-    throw new InternalServerErrorException('Internal server error');
   }
 }
