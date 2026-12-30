@@ -1,5 +1,6 @@
 import {
   ArgumentsHost,
+  BadRequestException,
   Catch,
   ExceptionFilter,
   HttpException,
@@ -18,7 +19,16 @@ export class ApiExceptionFilter implements ExceptionFilter {
       const status = exception.getStatus();
       const payload = exception.getResponse();
 
-      const message = this.resolveMessage(payload);
+      const rawMessage = this.resolveMessage(payload);
+      // Сохраняем текст ошибки API после изменения сообщения в Multer.
+      const message =
+        exception instanceof BadRequestException &&
+        request.is('multipart/form-data')
+          ? rawMessage.replace(
+              /^Unexpected file field(?= - |$)/,
+              'Unexpected field',
+            )
+          : rawMessage;
       const violations = this.resolveViolations(payload, request);
 
       response.status(status).json({

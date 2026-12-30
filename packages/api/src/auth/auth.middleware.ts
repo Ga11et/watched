@@ -42,7 +42,7 @@ export class AuthMiddleware implements NestMiddleware {
 
     const user = await this.usersRepository.findOne({
       where: { id: payload.userId },
-      select: ['id', 'role', 'isActive'],
+      select: { id: true, role: true, isActive: true },
     });
 
     if (!user || !user.isActive) {

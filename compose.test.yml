@@ -24,6 +24,7 @@ services:
     init: true
     environment:
       NODE_ENV: test
+      NODE_OPTIONS: --experimental-vm-modules
       TEST_PROJECT: ${COMPOSE_PROJECT_NAME}
       DB_HOST: db
       DB_PORT: 5432

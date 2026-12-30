@@ -1,8 +1,13 @@
 import 'dotenv/config';
 import { join } from 'path';
-import { PostgresConnectionOptions } from 'typeorm/driver/postgres/PostgresConnectionOptions';
+import type { DataSourceOptions } from 'typeorm';
 
-export function getDatabaseOptions(): PostgresConnectionOptions {
+type PostgresDataSourceOptions = Extract<
+  DataSourceOptions,
+  { type: 'postgres' }
+>;
+
+export function getDatabaseOptions(): PostgresDataSourceOptions {
   if (process.env.NODE_ENV === 'production') {
     return buildProdOptions();
   }
@@ -10,21 +15,21 @@ export function getDatabaseOptions(): PostgresConnectionOptions {
   return buildDevOptions();
 }
 
-function buildProdOptions(): PostgresConnectionOptions {
+function buildProdOptions(): PostgresDataSourceOptions {
   return {
     ...buildBaseOptions(),
     installExtensions: false,
   };
 }
 
-function buildDevOptions(): PostgresConnectionOptions {
+function buildDevOptions(): PostgresDataSourceOptions {
   return {
     ...buildBaseOptions(),
     installExtensions: true,
   };
 }
 
-function buildBaseOptions(): PostgresConnectionOptions {
+function buildBaseOptions(): PostgresDataSourceOptions {
   const required = [
     'DB_HOST',
     'DB_PORT',
