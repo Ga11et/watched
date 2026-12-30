@@ -1,10 +1,12 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { AuthorsService } from '../authors.service';
 import type { AuthorWriteResult } from '../authors.types';
 
 @Injectable()
 export class DeleteAuthorAction {
+  private readonly logger = new Logger(DeleteAuthorAction.name);
+
   constructor(
     private readonly db: DataSource,
     private readonly authors: AuthorsService,
@@ -31,7 +33,7 @@ export class DeleteAuthorAction {
       if (deleted.photo !== null) {
         await this.authors
           .removePhoto(deleted.photo)
-          .catch(AuthorsService.logPhotoCleanupError);
+          .catch((error: unknown) => this.logger.warn(error));
       }
       return { status: 'success', details: [], message: 'Автор удалён' };
     } catch {

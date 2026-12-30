@@ -1,4 +1,4 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { copyFile, mkdir, rm } from 'node:fs/promises';
@@ -100,13 +100,5 @@ export class AuthorsService {
       );
     }
     await rm(join('uploads', 'authors', name), { force: true });
-  }
-
-  static logPhotoCleanupError(this: void, error: unknown): void {
-    Logger.warn(
-      'Не удалось удалить фотографию автора',
-      error,
-      AuthorsService.name,
-    );
   }
 }

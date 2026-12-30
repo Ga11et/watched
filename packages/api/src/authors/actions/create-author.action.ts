@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { FilesService } from '../../files/files.service';
 import type { UploadedFile } from '../../files/files.types';
@@ -10,6 +10,8 @@ import { Author } from '../entities/author.entity';
 
 @Injectable()
 export class CreateAuthorAction {
+  private readonly logger = new Logger(CreateAuthorAction.name);
+
   constructor(
     private readonly db: DataSource,
     private readonly authors: AuthorsService,
@@ -44,7 +46,7 @@ export class CreateAuthorAction {
       if (newPhoto) {
         await this.authors
           .removePhoto(newPhoto)
-          .catch(AuthorsService.logPhotoCleanupError);
+          .catch((cleanupError: unknown) => this.logger.warn(cleanupError));
       }
       if (error instanceof PhotoUnavailableError) {
         return {
@@ -63,7 +65,7 @@ export class CreateAuthorAction {
     if (upload) {
       await this.files
         .removeFile(upload)
-        .catch(AuthorsService.logPhotoCleanupError);
+        .catch((error: unknown) => this.logger.warn(error));
     }
     return { status: 'success', details: saved, message: 'Автор создан' };
   }
