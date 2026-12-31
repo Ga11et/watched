@@ -22,6 +22,18 @@ export type VerifyTokenResult =
   | { readonly kind: 'valid'; readonly userId: string }
   | { readonly kind: 'invalid' | 'expired' };
 
+export interface RegisterUserInput {
+  readonly name: string;
+  readonly username?: string | null;
+  readonly email?: string | null;
+  readonly password: string;
+}
+
+export interface LoginInput {
+  readonly identifier: string;
+  readonly password: string;
+}
+
 export type RegisterUserResult = Exclude<
   ActionResult<
     AuthResponseDto,

@@ -3,8 +3,10 @@ import { DataSource } from 'typeorm';
 import { FileAttachmentsService } from '../../files/file-attachments.service';
 import type { UploadedFile } from '../../files/files.types';
 import { DevelopersService } from '../developers.service';
-import type { CreateDeveloperResult } from '../developers.types';
-import type { CreateDeveloperDto } from '../dto/body/create-developer.dto';
+import type {
+  CreateDeveloperInput,
+  CreateDeveloperResult,
+} from '../developers.types';
 import { Developer } from '../entities/developer.entity';
 
 @Injectable()
@@ -15,21 +17,18 @@ export class CreateDeveloperAction {
     private readonly files: FileAttachmentsService,
   ) {}
 
-  async execute(
-    ownerId: string,
-    dto: CreateDeveloperDto,
-  ): Promise<CreateDeveloperResult> {
+  async execute(input: CreateDeveloperInput): Promise<CreateDeveloperResult> {
     let upload: UploadedFile | null = null;
     let newPhoto: string | null = null;
     try {
       return await this.db.transaction(async (manager) => {
         const developer = new Developer();
-        developer.fullName = dto.fullName;
-        developer.comment = dto.comment ?? null;
+        developer.fullName = input.fullName;
+        developer.comment = input.comment ?? null;
 
-        if (dto.photoId != null) {
+        if (input.photoId != null) {
           upload = await this.files.take(
-            { ownerId, fileId: dto.photoId },
+            { ownerId: input.ownerId, fileId: input.photoId },
             manager,
           );
           if (!upload) {

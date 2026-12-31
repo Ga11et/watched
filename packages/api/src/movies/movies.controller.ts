@@ -130,7 +130,10 @@ export class MoviesController {
     @Req() request: RequestWithUser,
     @Body() dto: CreateMovieDto,
   ): Promise<MovieDto> {
-    const result = await this.createMovie.execute(request.user.id, dto);
+    const result = await this.createMovie.execute({
+      ...dto,
+      ownerId: request.user.id,
+    });
     if (result.status === 'success') return result.details;
 
     switch (result.details.code) {
@@ -174,10 +177,11 @@ export class MoviesController {
     @Param() { id }: MovieIdParamsDto,
     @Body() dto: UpdateMovieDto,
   ): Promise<MovieDto> {
-    const result = await this.updateMovie.execute(
-      { ownerId: request.user.id, movieId: id },
-      dto,
-    );
+    const result = await this.updateMovie.execute({
+      ...dto,
+      ownerId: request.user.id,
+      movieId: id,
+    });
     if (result.status === 'success') return result.details;
 
     switch (result.details.code) {
@@ -212,7 +216,7 @@ export class MoviesController {
     description: 'Фильм используется в пользовательских списках',
   })
   async remove(@Param() { id }: MovieIdParamsDto): Promise<void> {
-    const result = await this.deleteMovie.execute(id);
+    const result = await this.deleteMovie.execute({ movieId: id });
     if (result.status === 'success') return;
 
     switch (result.details.code) {

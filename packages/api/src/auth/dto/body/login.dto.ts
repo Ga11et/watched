@@ -1,13 +1,14 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiSchema } from '@nestjs/swagger';
 import { IsString, MinLength } from 'class-validator';
 
+@ApiSchema({ additionalProperties: false })
 export class LoginDto {
   @ApiProperty({
     description: 'Идентификатор входа (username или email)',
     example: 'testuser',
   })
   @IsString()
-  identifier: string;
+  declare readonly identifier: string;
 
   @ApiProperty({
     description: 'Пароль пользователя',
@@ -16,5 +17,5 @@ export class LoginDto {
   })
   @IsString()
   @MinLength(6)
-  password: string;
+  declare readonly password: string;
 }

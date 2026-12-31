@@ -158,7 +158,11 @@ export class UsersController {
     @Param() { identifier }: UserIdentifierParamsDto,
     @Body() dto: UpdateUserDto,
   ): Promise<UserDto> {
-    const result = await this.updateUser.execute(usersAccess, identifier, dto);
+    const result = await this.updateUser.execute({
+      ...dto,
+      access: usersAccess,
+      identifier,
+    });
     return this.changedUser(result);
   }
 
@@ -196,11 +200,11 @@ export class UsersController {
     @Param() { identifier }: UserIdentifierParamsDto,
     @Body() dto: ChangeUserRoleDto,
   ): Promise<UserDto> {
-    const result = await this.changeUserRole.execute(
-      usersAccess,
+    const result = await this.changeUserRole.execute({
+      access: usersAccess,
       identifier,
-      dto.role,
-    );
+      role: dto.role,
+    });
     return this.changedUser(result);
   }
 
@@ -233,7 +237,10 @@ export class UsersController {
     @Req() { usersAccess }: ManageAccountsRequest,
     @Param() { identifier }: UserIdentifierParamsDto,
   ): Promise<UserDto> {
-    const result = await this.deactivateUser.execute(usersAccess, identifier);
+    const result = await this.deactivateUser.execute({
+      access: usersAccess,
+      identifier,
+    });
     return this.changedUser(result);
   }
 
@@ -287,7 +294,10 @@ export class UsersController {
     @Req() { usersAccess }: ManageAccountsRequest,
     @Param() { identifier }: UserIdentifierParamsDto,
   ): Promise<void> {
-    const result = await this.deleteUser.execute(usersAccess, identifier);
+    const result = await this.deleteUser.execute({
+      access: usersAccess,
+      identifier,
+    });
     if (result.status === 'error') {
       this.throwUserError(result.details, result.message);
     }

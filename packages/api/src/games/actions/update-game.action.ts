@@ -1,8 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import type { UpdateGameDto } from '../dto/update-game.dto';
 import { GamesService } from '../games.service';
-import type { UpdateGameResult } from '../games.types';
+import type { UpdateGameInput, UpdateGameResult } from '../games.types';
 import { CheckGameCompaniesQuery } from '../queries/check-game-companies.query';
 
 @Injectable()
@@ -13,15 +12,16 @@ export class UpdateGameAction {
     private readonly companies: CheckGameCompaniesQuery,
   ) {}
 
-  async execute(
-    id: string,
-    dto: Readonly<UpdateGameDto>,
-    cover?: Express.Multer.File,
-  ): Promise<UpdateGameResult> {
+  async execute({
+    gameId,
+    cover,
+    removeCover,
+    ...fields
+  }: UpdateGameInput): Promise<UpdateGameResult> {
     let newCover: string | null = null;
     let previousCover: string | null = null;
     try {
-      if (dto.title !== undefined && !dto.title?.trim()) {
+      if (fields.title !== undefined && !fields.title?.trim()) {
         return {
           status: 'error',
           details: {
@@ -32,15 +32,15 @@ export class UpdateGameAction {
         };
       }
       return await this.db.transaction(async (manager) => {
-        const game = await this.games.findByIdForUpdate(id, manager);
+        const game = await this.games.findByIdForUpdate(gameId, manager);
         if (!game) {
           return {
             status: 'error',
             details: { code: 'game_not_found' },
-            message: `Игра с ID ${id} не найдена`,
+            message: `Игра с ID ${gameId} не найдена`,
           };
         }
-        const links = await this.companies.execute(dto, manager);
+        const links = await this.companies.execute(fields, manager);
         if (links.status === 'error') {
           return {
             status: 'error',
@@ -49,21 +49,21 @@ export class UpdateGameAction {
           };
         }
 
-        if (dto.title !== undefined) game.title = dto.title;
-        if (dto.completionDate) {
-          game.completionDate = new Date(dto.completionDate);
+        if (fields.title !== undefined) game.title = fields.title;
+        if (fields.completionDate) {
+          game.completionDate = new Date(fields.completionDate);
         }
-        if (dto.playTimeHours !== undefined) {
-          game.playTimeHours = dto.playTimeHours;
+        if (fields.playTimeHours !== undefined) {
+          game.playTimeHours = fields.playTimeHours;
         }
-        if (dto.rating !== undefined) game.rating = dto.rating;
-        if (dto.comment !== undefined) game.comment = dto.comment;
-        if (cover || dto.removeCover) {
+        if (fields.rating !== undefined) game.rating = fields.rating;
+        if (fields.comment !== undefined) game.comment = fields.comment;
+        if (cover || removeCover) {
           if (cover) newCover = await this.games.saveCover(cover);
           previousCover = game.cover;
           game.cover = newCover;
         }
-        const saved = await this.games.save(game, dto, manager);
+        const saved = await this.games.save(game, fields, manager);
         return { status: 'success', details: saved, message: 'Игра обновлена' };
       });
     } catch {

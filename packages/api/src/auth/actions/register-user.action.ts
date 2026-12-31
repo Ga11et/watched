@@ -1,9 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { CreateUserAction } from '../../users/actions/create-user.action';
-import type { CreateUserInput } from '../../users/users.types';
 import { toAuthResponseDto } from '../auth.mapper';
-import type { RegisterUserResult } from '../auth.types';
+import type { RegisterUserInput, RegisterUserResult } from '../auth.types';
 import { JwtService } from '../jwt.service';
 
 class InvalidRegistration extends Error {
@@ -20,10 +19,19 @@ export class RegisterUserAction {
     private readonly jwt: JwtService,
   ) {}
 
-  async execute(input: CreateUserInput): Promise<RegisterUserResult> {
+  async execute(input: RegisterUserInput): Promise<RegisterUserResult> {
     try {
       return await this.db.transaction(async (manager) => {
-        const result = await this.createUser.execute(input, manager);
+        const { name, username, email, password } = input;
+        const result = await this.createUser.execute(
+          {
+            name,
+            password,
+            ...(username !== undefined && { username }),
+            ...(email !== undefined && { email }),
+          },
+          manager,
+        );
         if (result.status === 'error') {
           if (result.details.code === 'invalid') {
             throw new InvalidRegistration(result.details.violations);

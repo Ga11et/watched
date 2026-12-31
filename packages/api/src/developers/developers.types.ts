@@ -1,8 +1,22 @@
 import type { ActionResult } from '../common/action.types';
 import type { DeveloperDetailsDto } from './dto/response/developer-details.dto';
 
-export interface UpdateDeveloperIds {
+export interface CreateDeveloperInput {
   readonly ownerId: string;
+  readonly fullName: string;
+  readonly comment?: string | null;
+  readonly photoId?: string | null;
+}
+
+export interface UpdateDeveloperInput {
+  readonly ownerId: string;
+  readonly developerId: string;
+  readonly fullName?: string;
+  readonly comment?: string | null;
+  readonly photoId?: string | null;
+}
+
+export interface DeleteDeveloperInput {
   readonly developerId: string;
 }
 

@@ -2,10 +2,9 @@ import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { FileAttachmentsService } from '../../files/file-attachments.service';
 import type { UploadedFile } from '../../files/files.types';
-import type { CreateMovieDto } from '../dto/body/create-movie.dto';
 import { Movie } from '../entities/movie.entity';
 import { MoviesService } from '../movies.service';
-import type { CreateMovieResult } from '../movies.types';
+import type { CreateMovieInput, CreateMovieResult } from '../movies.types';
 
 @Injectable()
 export class CreateMovieAction {
@@ -15,17 +14,14 @@ export class CreateMovieAction {
     private readonly files: FileAttachmentsService,
   ) {}
 
-  async execute(
-    ownerId: string,
-    dto: CreateMovieDto,
-  ): Promise<CreateMovieResult> {
+  async execute(input: CreateMovieInput): Promise<CreateMovieResult> {
     let upload: UploadedFile | null = null;
     let newPoster: string | null = null;
     try {
       return await this.db.transaction(async (manager) => {
-        if (dto.posterId != null) {
+        if (input.posterId != null) {
           upload = await this.files.take(
-            { ownerId, fileId: dto.posterId },
+            { ownerId: input.ownerId, fileId: input.posterId },
             manager,
           );
           if (!upload) {
@@ -39,11 +35,11 @@ export class CreateMovieAction {
         }
 
         const movie = new Movie();
-        movie.title = dto.title;
-        movie.genre = dto.genre ?? null;
-        movie.releaseYear = dto.releaseYear ?? null;
+        movie.title = input.title;
+        movie.genre = input.genre ?? null;
+        movie.releaseYear = input.releaseYear ?? null;
         movie.poster = newPoster;
-        const saved = await this.movies.save(movie, dto.directorIds, manager);
+        const saved = await this.movies.save(movie, input.directorIds, manager);
         return { status: 'success', details: saved, message: 'Фильм создан' };
       });
     } catch (error: unknown) {

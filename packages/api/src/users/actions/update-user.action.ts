@@ -2,11 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { normalizeUser } from '../users.rules';
 import { UsersService } from '../users.service';
-import type {
-  UpdateUserInput,
-  UpdateUserResult,
-  UserEditAccess,
-} from '../users.types';
+import type { UpdateUserInput, UpdateUserResult } from '../users.types';
 
 @Injectable()
 export class UpdateUserAction {
@@ -15,11 +11,11 @@ export class UpdateUserAction {
     private readonly users: UsersService,
   ) {}
 
-  async execute(
-    access: UserEditAccess,
-    identifier: string,
-    input: UpdateUserInput,
-  ): Promise<UpdateUserResult> {
+  async execute({
+    access,
+    identifier,
+    ...fields
+  }: UpdateUserInput): Promise<UpdateUserResult> {
     try {
       return await this.db.transaction(async (manager) => {
         const target = await this.users.getEditTargetForUpdate(
@@ -38,7 +34,7 @@ export class UpdateUserAction {
         const saved = await this.users.saveChanges(
           access,
           target.user,
-          normalizeUser(input),
+          normalizeUser(fields),
           manager,
         );
         if (saved.kind === 'invalid') {

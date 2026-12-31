@@ -1,10 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { MoviesForUserListsService } from '../../movies/movies-for-user-lists.service';
-import type { CreateUserMovieDto } from '../dto/create-user-movie.dto';
 import { toUserMovieDto } from '../user-lists.mapper';
 import { UserListsService } from '../user-lists.service';
-import type { CreateUserMovieResult } from '../user-lists.types';
+import type {
+  CreateUserMovieInput,
+  CreateUserMovieResult,
+} from '../user-lists.types';
 
 @Injectable()
 export class CreateUserMovieAction {
@@ -14,13 +16,14 @@ export class CreateUserMovieAction {
     private readonly movies: MoviesForUserListsService,
   ) {}
 
-  async execute(
-    userId: string,
-    dto: CreateUserMovieDto,
-  ): Promise<CreateUserMovieResult> {
+  async execute({
+    userId,
+    title,
+    ...fields
+  }: CreateUserMovieInput): Promise<CreateUserMovieResult> {
     try {
       return await this.db.transaction(async (manager) => {
-        const match = await this.movies.findByTitle(dto.title, manager);
+        const match = await this.movies.findByTitle(title, manager);
         if (match.kind === 'missing') {
           return {
             status: 'error',
@@ -37,7 +40,7 @@ export class CreateUserMovieAction {
         }
         const entry = await this.lists.createMovieEntry(
           { userId, movieId: match.id },
-          dto,
+          fields,
           manager,
         );
         const movies = await this.movies.byIds([entry.movieId], manager);

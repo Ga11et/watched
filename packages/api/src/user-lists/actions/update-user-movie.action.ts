@@ -1,11 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import type { AuthUser } from '../../auth/auth.types';
 import { MoviesForUserListsService } from '../../movies/movies-for-user-lists.service';
-import type { UpdateUserMovieDto } from '../dto/update-user-movie.dto';
 import { toUserMovieDto } from '../user-lists.mapper';
 import { UserListsService } from '../user-lists.service';
-import type { UpdateUserMovieResult } from '../user-lists.types';
+import type {
+  UpdateUserMovieInput,
+  UpdateUserMovieResult,
+} from '../user-lists.types';
 
 @Injectable()
 export class UpdateUserMovieAction {
@@ -15,17 +16,17 @@ export class UpdateUserMovieAction {
     private readonly movies: MoviesForUserListsService,
   ) {}
 
-  async execute(
-    id: string,
-    actor: AuthUser,
-    dto: UpdateUserMovieDto,
-  ): Promise<UpdateUserMovieResult> {
+  async execute({
+    entryId,
+    actor,
+    ...fields
+  }: UpdateUserMovieInput): Promise<UpdateUserMovieResult> {
     try {
       return await this.db.transaction(async (manager) => {
         const entry = await this.lists.updateMovieEntry(
-          id,
+          entryId,
           actor,
-          dto,
+          fields,
           manager,
         );
         if (entry === 'not_found' || entry === 'forbidden') {

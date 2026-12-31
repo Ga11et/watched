@@ -1,8 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { UsersForAuthService } from '../../users/users-for-auth.service';
-import type { LoginUserInput } from '../../users/users.types';
 import { toAuthResponseDto } from '../auth.mapper';
-import type { LoginResult } from '../auth.types';
+import type { LoginInput, LoginResult } from '../auth.types';
 import { JwtService } from '../jwt.service';
 
 @Injectable()
@@ -12,9 +11,12 @@ export class LoginAction {
     private readonly jwt: JwtService,
   ) {}
 
-  async execute(input: LoginUserInput): Promise<LoginResult> {
+  async execute(input: LoginInput): Promise<LoginResult> {
     try {
-      const result = await this.users.login(input);
+      const result = await this.users.login({
+        identifier: input.identifier,
+        password: input.password,
+      });
       switch (result.kind) {
         case 'success':
           return {

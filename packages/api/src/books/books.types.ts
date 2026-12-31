@@ -7,8 +7,28 @@ export interface BookStats {
   readonly thisMonth: number;
 }
 
-export interface UpdateBookIds {
+export interface CreateBookInput {
   readonly ownerId: string;
+  readonly title: string;
+  readonly genre?: string | null;
+  readonly pageCount?: number | null;
+  readonly publishYear?: number | null;
+  readonly authorIds?: readonly string[];
+  readonly coverId?: string | null;
+}
+
+export interface UpdateBookInput {
+  readonly ownerId: string;
+  readonly bookId: string;
+  readonly title?: string;
+  readonly genre?: string | null;
+  readonly pageCount?: number | null;
+  readonly publishYear?: number | null;
+  readonly authorIds?: readonly string[];
+  readonly coverId?: string | null;
+}
+
+export interface DeleteBookInput {
   readonly bookId: string;
 }
 

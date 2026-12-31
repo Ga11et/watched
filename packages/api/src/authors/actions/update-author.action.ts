@@ -3,8 +3,7 @@ import { DataSource } from 'typeorm';
 import { FileAttachmentsService } from '../../files/file-attachments.service';
 import type { UploadedFile } from '../../files/files.types';
 import { AuthorsService } from '../authors.service';
-import type { UpdateAuthorIds, UpdateAuthorResult } from '../authors.types';
-import type { UpdateAuthorDto } from '../dto/body/update-author.dto';
+import type { UpdateAuthorInput, UpdateAuthorResult } from '../authors.types';
 
 @Injectable()
 export class UpdateAuthorAction {
@@ -14,15 +13,13 @@ export class UpdateAuthorAction {
     private readonly files: FileAttachmentsService,
   ) {}
 
-  async execute(
-    { authorId, ownerId }: UpdateAuthorIds,
-    dto: UpdateAuthorDto,
-  ): Promise<UpdateAuthorResult> {
+  async execute(input: UpdateAuthorInput): Promise<UpdateAuthorResult> {
     let upload: UploadedFile | null = null;
     let newPhoto: string | null = null;
     let previousPhoto: string | null = null;
     try {
       return await this.db.transaction(async (manager) => {
+        const { authorId } = input;
         const author = await this.authors.findByIdForUpdate(authorId, manager);
         if (!author) {
           return {
@@ -32,17 +29,17 @@ export class UpdateAuthorAction {
           };
         }
 
-        if (dto.fullName !== undefined) {
-          author.fullName = dto.fullName;
+        if (input.fullName !== undefined) {
+          author.fullName = input.fullName;
         }
-        if (dto.comment !== undefined) {
-          author.comment = dto.comment;
+        if (input.comment !== undefined) {
+          author.comment = input.comment;
         }
 
-        if (dto.photoId !== undefined) {
-          if (dto.photoId !== null) {
+        if (input.photoId !== undefined) {
+          if (input.photoId !== null) {
             upload = await this.files.take(
-              { ownerId, fileId: dto.photoId },
+              { ownerId: input.ownerId, fileId: input.photoId },
               manager,
             );
             if (!upload) {

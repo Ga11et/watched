@@ -127,7 +127,10 @@ export class AuthorsController {
     @Req() request: RequestWithUser,
     @Body() dto: CreateAuthorDto,
   ): Promise<AuthorDto> {
-    const result = await this.createAuthor.execute(request.user.id, dto);
+    const result = await this.createAuthor.execute({
+      ...dto,
+      ownerId: request.user.id,
+    });
     if (result.status === 'success') return result.details;
 
     switch (result.details.code) {
@@ -166,10 +169,11 @@ export class AuthorsController {
     @Param() { id }: AuthorIdParamsDto,
     @Body() dto: UpdateAuthorDto,
   ): Promise<AuthorDto> {
-    const result = await this.updateAuthor.execute(
-      { ownerId: request.user.id, authorId: id },
-      dto,
-    );
+    const result = await this.updateAuthor.execute({
+      ...dto,
+      ownerId: request.user.id,
+      authorId: id,
+    });
     if (result.status === 'success') return result.details;
 
     switch (result.details.code) {
@@ -194,7 +198,7 @@ export class AuthorsController {
   @ApiNoContentResponse({ description: 'Автор удалён' })
   @ApiNotFoundResponse({ type: ApiErrorDto, description: 'Автор не найден' })
   async remove(@Param() { id }: AuthorIdParamsDto): Promise<void> {
-    const result = await this.deleteAuthor.execute(id);
+    const result = await this.deleteAuthor.execute({ authorId: id });
     if (result.status === 'success') return;
 
     switch (result.details.code) {

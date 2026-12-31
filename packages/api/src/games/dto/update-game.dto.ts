@@ -18,7 +18,7 @@ export class UpdateGameDto extends PartialType(CreateGameDto) {
   })
   @IsString()
   @IsOptional()
-  title?: string;
+  declare readonly title?: string;
 
   @ApiPropertyOptional({
     description: 'Дата прохождения игры',
@@ -26,7 +26,7 @@ export class UpdateGameDto extends PartialType(CreateGameDto) {
   })
   @IsDateString()
   @IsOptional()
-  completionDate?: string;
+  declare readonly completionDate?: string;
 
   @ApiPropertyOptional({
     description: 'Время игры в часах',
@@ -34,7 +34,7 @@ export class UpdateGameDto extends PartialType(CreateGameDto) {
     minimum: 0.1,
   })
   @IsOptional()
-  playTimeHours?: number;
+  declare readonly playTimeHours?: number;
 
   @ApiPropertyOptional({
     description: 'Комментарий к игре',
@@ -42,7 +42,7 @@ export class UpdateGameDto extends PartialType(CreateGameDto) {
   })
   @IsString()
   @IsOptional()
-  comment?: string;
+  declare readonly comment?: string;
 
   @ApiPropertyOptional({
     description: 'Рейтинг игры от 1 до 100',
@@ -51,7 +51,7 @@ export class UpdateGameDto extends PartialType(CreateGameDto) {
     maximum: 100,
   })
   @IsOptional()
-  rating?: number;
+  declare readonly rating?: number;
 
   @ApiPropertyOptional({
     description: 'Удалить обложку',
@@ -64,7 +64,7 @@ export class UpdateGameDto extends PartialType(CreateGameDto) {
     return typeof value === 'boolean' ? value : undefined;
   })
   @IsOptional()
-  removeCover?: boolean;
+  declare readonly removeCover?: boolean;
 
   @ApiPropertyOptional({
     description: 'Список ID издателей',
@@ -77,7 +77,7 @@ export class UpdateGameDto extends PartialType(CreateGameDto) {
   @IsOptional()
   @IsArray()
   @IsUUID('4', { each: true })
-  publisherIds?: string[];
+  declare readonly publisherIds?: readonly string[];
 
   @ApiPropertyOptional({
     description: 'Список ID разработчиков',
@@ -90,5 +90,5 @@ export class UpdateGameDto extends PartialType(CreateGameDto) {
   @IsOptional()
   @IsArray()
   @IsUUID('4', { each: true })
-  developerIds?: string[];
+  declare readonly developerIds?: readonly string[];
 }

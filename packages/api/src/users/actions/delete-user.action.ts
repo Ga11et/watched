@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { UserListsForUsersService } from '../../user-lists/user-lists-for-users.service';
 import { UsersService } from '../users.service';
-import type { DeleteUserResult, AccountManagementAccess } from '../users.types';
+import type { DeleteUserInput, DeleteUserResult } from '../users.types';
 
 @Injectable()
 export class DeleteUserAction {
@@ -12,10 +12,10 @@ export class DeleteUserAction {
     private readonly lists: UserListsForUsersService,
   ) {}
 
-  async execute(
-    access: AccountManagementAccess,
-    identifier: string,
-  ): Promise<DeleteUserResult> {
+  async execute({
+    access,
+    identifier,
+  }: DeleteUserInput): Promise<DeleteUserResult> {
     try {
       return await this.db.transaction(async (manager) => {
         const target = await this.users.getDeletionTargetForUpdate(

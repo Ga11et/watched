@@ -1,8 +1,22 @@
 import type { ActionResult } from '../common/action.types';
 import type { DirectorDto } from './dto/response/director.dto';
 
-export interface UpdateDirectorIds {
+export interface CreateDirectorInput {
   readonly ownerId: string;
+  readonly fullName: string;
+  readonly comment?: string | null;
+  readonly photoId?: string | null;
+}
+
+export interface UpdateDirectorInput {
+  readonly ownerId: string;
+  readonly directorId: string;
+  readonly fullName?: string;
+  readonly comment?: string | null;
+  readonly photoId?: string | null;
+}
+
+export interface DeleteDirectorInput {
   readonly directorId: string;
 }
 

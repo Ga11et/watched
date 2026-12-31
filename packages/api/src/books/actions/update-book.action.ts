@@ -3,8 +3,7 @@ import { DataSource } from 'typeorm';
 import { FileAttachmentsService } from '../../files/file-attachments.service';
 import type { UploadedFile } from '../../files/files.types';
 import { BooksService } from '../books.service';
-import type { UpdateBookIds, UpdateBookResult } from '../books.types';
-import type { UpdateBookDto } from '../dto/body/update-book.dto';
+import type { UpdateBookInput, UpdateBookResult } from '../books.types';
 
 @Injectable()
 export class UpdateBookAction {
@@ -14,15 +13,13 @@ export class UpdateBookAction {
     private readonly files: FileAttachmentsService,
   ) {}
 
-  async execute(
-    { bookId, ownerId }: UpdateBookIds,
-    dto: UpdateBookDto,
-  ): Promise<UpdateBookResult> {
+  async execute(input: UpdateBookInput): Promise<UpdateBookResult> {
     let upload: UploadedFile | null = null;
     let newCover: string | null = null;
     let previousCover: string | null = null;
     try {
       return await this.db.transaction(async (manager) => {
+        const { bookId } = input;
         const book = await this.books.findByIdForUpdate(bookId, manager);
         if (!book) {
           return {
@@ -32,10 +29,10 @@ export class UpdateBookAction {
           };
         }
 
-        if (dto.coverId !== undefined) {
-          if (dto.coverId !== null) {
+        if (input.coverId !== undefined) {
+          if (input.coverId !== null) {
             upload = await this.files.take(
-              { ownerId, fileId: dto.coverId },
+              { ownerId: input.ownerId, fileId: input.coverId },
               manager,
             );
             if (!upload) {
@@ -51,14 +48,15 @@ export class UpdateBookAction {
           book.cover = newCover;
         }
 
-        if (dto.title !== undefined) book.title = dto.title;
-        if (dto.genre !== undefined) book.genre = dto.genre;
-        if (dto.pageCount !== undefined) book.pageCount = dto.pageCount;
-        if (dto.publishYear !== undefined) book.publishYear = dto.publishYear;
+        if (input.title !== undefined) book.title = input.title;
+        if (input.genre !== undefined) book.genre = input.genre;
+        if (input.pageCount !== undefined) book.pageCount = input.pageCount;
+        if (input.publishYear !== undefined)
+          book.publishYear = input.publishYear;
         book.updatedAt = new Date(
           Math.max(Date.now(), book.updatedAt.getTime() + 1),
         );
-        const saved = await this.books.save(book, dto.authorIds, manager);
+        const saved = await this.books.save(book, input.authorIds, manager);
         return {
           status: 'success',
           details: saved,

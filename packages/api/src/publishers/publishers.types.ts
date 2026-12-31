@@ -1,8 +1,22 @@
 import type { ActionResult } from '../common/action.types';
 import type { PublisherDetailsDto } from './dto/response/publisher-details.dto';
 
-export interface UpdatePublisherIds {
+export interface CreatePublisherInput {
   readonly ownerId: string;
+  readonly fullName: string;
+  readonly comment?: string | null;
+  readonly photoId?: string | null;
+}
+
+export interface UpdatePublisherInput {
+  readonly ownerId: string;
+  readonly publisherId: string;
+  readonly fullName?: string;
+  readonly comment?: string | null;
+  readonly photoId?: string | null;
+}
+
+export interface DeletePublisherInput {
   readonly publisherId: string;
 }
 

@@ -1,8 +1,22 @@
 import type { ActionResult } from '../common/action.types';
 import type { AuthorDto } from './dto/response/author.dto';
 
-export interface UpdateAuthorIds {
+export interface CreateAuthorInput {
   readonly ownerId: string;
+  readonly fullName: string;
+  readonly comment?: string | null;
+  readonly photoId?: string | null;
+}
+
+export interface UpdateAuthorInput {
+  readonly ownerId: string;
+  readonly authorId: string;
+  readonly fullName?: string;
+  readonly comment?: string | null;
+  readonly photoId?: string | null;
+}
+
+export interface DeleteAuthorInput {
   readonly authorId: string;
 }
 

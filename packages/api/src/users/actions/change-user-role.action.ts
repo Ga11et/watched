@@ -1,11 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import type { UserRole } from '../users.constants';
 import { UsersService } from '../users.service';
-import type {
-  AccountManagementAccess,
-  ChangeUserRoleResult,
-} from '../users.types';
+import type { ChangeUserRoleInput, ChangeUserRoleResult } from '../users.types';
 
 @Injectable()
 export class ChangeUserRoleAction {
@@ -14,11 +10,11 @@ export class ChangeUserRoleAction {
     private readonly users: UsersService,
   ) {}
 
-  async execute(
-    access: AccountManagementAccess,
-    identifier: string,
-    role: UserRole,
-  ): Promise<ChangeUserRoleResult> {
+  async execute({
+    access,
+    identifier,
+    role,
+  }: ChangeUserRoleInput): Promise<ChangeUserRoleResult> {
     try {
       return await this.db.transaction(async (manager) => {
         const target = await this.users.getRoleChangeTargetForUpdate(

@@ -37,6 +37,11 @@ import { GameDto } from './dto/response/game.dto';
 import { UpdateGameDto } from './dto/update-game.dto';
 import { adminOnlyGuard } from './games.guards';
 import { GamesService } from './games.service';
+import type { GameCover } from './games.types';
+
+function gameCover(file?: Express.Multer.File): GameCover | null {
+  return file ? { originalName: file.originalname, buffer: file.buffer } : null;
+}
 
 @ApiTags('games')
 @ApiBearerSession()
@@ -80,7 +85,10 @@ export class GamesController {
     @Body() createGameDto: CreateGameDto,
     @UploadedFile() cover?: Express.Multer.File,
   ): Promise<GameDto> {
-    const result = await this.createGame.execute(createGameDto, cover);
+    const result = await this.createGame.execute({
+      ...createGameDto,
+      cover: gameCover(cover),
+    });
     if (result.status === 'success') return result.details;
     if (result.details.code === 'invalid') {
       throw new UnprocessableEntityException({
@@ -202,7 +210,11 @@ export class GamesController {
     @Body() updateGameDto: UpdateGameDto,
     @UploadedFile() cover?: Express.Multer.File,
   ): Promise<GameDto> {
-    const result = await this.updateGame.execute(id, updateGameDto, cover);
+    const result = await this.updateGame.execute({
+      ...updateGameDto,
+      gameId: id,
+      cover: gameCover(cover),
+    });
     if (result.status === 'success') return result.details;
     if (result.details.code === 'game_not_found') {
       throw new NotFoundException(result.message);
@@ -240,7 +252,7 @@ export class GamesController {
     description: 'Игра не найдена',
   })
   async remove(@Param('id') id: string): Promise<void> {
-    const result = await this.deleteGame.execute(id);
+    const result = await this.deleteGame.execute({ gameId: id });
     if (result.status === 'success') return;
     if (result.details.code === 'game_not_found') {
       throw new NotFoundException(result.message);

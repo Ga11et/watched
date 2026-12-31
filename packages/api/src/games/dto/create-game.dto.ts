@@ -42,7 +42,7 @@ export class CreateGameDto {
     example: 'The Witcher 3: Wild Hunt',
   })
   @IsString()
-  title: string;
+  declare readonly title: string;
 
   @ApiPropertyOptional({
     description: 'Дата прохождения игры',
@@ -50,35 +50,35 @@ export class CreateGameDto {
   })
   @IsDateString()
   @IsOptional()
-  completionDate?: string;
+  declare readonly completionDate?: string;
 
   @ApiPropertyOptional({
     description: 'Время игры в часах',
     example: 125.5,
   })
   @IsOptional()
-  playTimeHours?: number;
+  declare readonly playTimeHours?: number;
 
   @ApiPropertyOptional({
     description: 'Комментарий к игре',
     example: 'Отличная RPG с глубоким сюжетом',
   })
   @IsOptional()
-  comment?: string;
+  declare readonly comment?: string;
 
   @ApiPropertyOptional({
     description: 'Рейтинг игры от 1 до 100',
     example: 95,
   })
   @IsOptional()
-  rating?: number;
+  declare readonly rating?: number;
 
   @ApiPropertyOptional({
     description: 'Обложка игры',
     example: '/uploads/games/1640995200000-cover.jpg',
   })
   @IsOptional()
-  cover?: string;
+  declare readonly cover?: string;
 
   @ApiPropertyOptional({
     description: 'Список ID издателей',
@@ -92,7 +92,7 @@ export class CreateGameDto {
   @Transform(({ value }) => toStringArray(value))
   @IsArray()
   @IsUUID('4', { each: true })
-  publisherIds?: string[];
+  declare readonly publisherIds?: readonly string[];
 
   @ApiPropertyOptional({
     description: 'Список ID разработчиков',
@@ -106,5 +106,5 @@ export class CreateGameDto {
   @Transform(({ value }) => toStringArray(value))
   @IsArray()
   @IsUUID('4', { each: true })
-  developerIds?: string[];
+  declare readonly developerIds?: readonly string[];
 }
