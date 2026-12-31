@@ -3,7 +3,7 @@ import { ApiProperty } from '@nestjs/swagger';
 export class UserDeletionSummaryDto {
   @ApiProperty({
     description: 'Количество книг в списке пользователя, которые будут удалены',
-    type: Number,
+    type: 'integer',
     minimum: 0,
     example: 2,
   })
@@ -12,7 +12,7 @@ export class UserDeletionSummaryDto {
   @ApiProperty({
     description:
       'Количество фильмов в списке пользователя, которые будут удалены',
-    type: Number,
+    type: 'integer',
     minimum: 0,
     example: 1,
   })
@@ -21,7 +21,7 @@ export class UserDeletionSummaryDto {
   @ApiProperty({
     description:
       'Количество сериалов в списке пользователя, которые будут удалены',
-    type: Number,
+    type: 'integer',
     minimum: 0,
     example: 0,
   })
@@ -29,7 +29,7 @@ export class UserDeletionSummaryDto {
 
   @ApiProperty({
     description: 'Количество игр в списке пользователя, которые будут удалены',
-    type: Number,
+    type: 'integer',
     minimum: 0,
     example: 5,
   })

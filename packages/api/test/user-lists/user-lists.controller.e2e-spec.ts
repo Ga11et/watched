@@ -1,3 +1,4 @@
+import type { OpenAPIObject } from '@nestjs/swagger';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { Author } from '../../src/authors/entities/author.entity';
@@ -103,6 +104,7 @@ const invalidGuid = {
   violations: { guid: uuidError },
 };
 const denied = { status: 403, message: 'Access denied', violations: {} };
+const missingOwner = { status: 404, message: 'User not found', violations: {} };
 const missingRecord = {
   status: 404,
   message: 'Record not found',
@@ -258,15 +260,17 @@ async function seedCatalog(api: TestApi) {
     { title: ambiguousTitle, releaseYear: 2000 },
     { title: ambiguousTitle, releaseYear: 2020 },
   ]);
-  const [series, otherSeries] = await api.db
-    .getRepository(Series)
-    .save([
-      { title: 'Первый сериал', totalSeasons: 6 },
-      { title: 'Другой сериал' },
-    ]);
-  const [game, otherGame] = await api.db
-    .getRepository(Game)
-    .save([{ title: 'Первая игра' }, { title: 'Другая игра' }]);
+  const catalogSeries = api.db.getRepository(Series);
+  const series = catalogSeries.create({
+    title: 'Первый сериал',
+    totalSeasons: 6,
+  });
+  const otherSeries = catalogSeries.create({ title: 'Другой сериал' });
+  await catalogSeries.save([series, otherSeries]);
+  const games = api.db.getRepository(Game);
+  const game = games.create({ title: 'Первая игра' });
+  const otherGame = games.create({ title: 'Другая игра' });
+  await games.save([game, otherGame]);
 
   const main: Catalog = { book, authors: [author], movie, series, game };
   const plain: Catalog = {
@@ -607,7 +611,7 @@ describe('UserListsController (e2e)', () => {
 
   function requiresSession(send: () => request.Test) {
     it('без токена возвращает 401', async () => {
-      await send().expect(401, {
+      await send().expect('WWW-Authenticate', 'Bearer').expect(401, {
         status: 401,
         message: 'Authorization token required',
         violations: {},
@@ -633,6 +637,7 @@ describe('UserListsController (e2e)', () => {
     ])('$session возвращает 401', async ({ token, message }) => {
       await send()
         .auth(token(), { type: 'bearer' })
+        .expect('WWW-Authenticate', 'Bearer')
         .expect(401, { status: 401, message, violations: {} });
     });
   }
@@ -653,6 +658,7 @@ describe('UserListsController (e2e)', () => {
   function unchangedGuestEntry(list: List) {
     return request(api.server)
       .get(`/user/${actors.guest.id}/${list}`)
+      .auth(actors.guest.token, { type: 'bearer' })
       .expect(200)
       .expect(expectRows(list, [guest.byGuid[list]]));
   }
@@ -667,6 +673,111 @@ describe('UserListsController (e2e)', () => {
           catalogMovie(movie),
         );
       });
+  }
+
+  describe('OpenAPI чтения списков по идентификатору', () => {
+    let document: OpenAPIObject;
+    beforeAll(async () => {
+      const response = await request(api.server).get('/api-json').expect(200);
+      document = response.body as OpenAPIObject;
+    });
+
+    it.each([
+      ['books', 'UserBookDto'],
+      ['movies', 'UserMovie'],
+      ['series', 'UserSeriesDto'],
+      ['games', 'UserGameDto'],
+    ])('описывает формат записей списка %s', (list, schema) => {
+      const path = '/user/{guid}/' + list;
+      expect(document.paths[path]?.get?.responses[200]).toMatchObject({
+        content: {
+          'application/json': {
+            schema: {
+              type: 'array',
+              items: { $ref: '#/components/schemas/' + schema },
+            },
+          },
+        },
+      });
+    });
+
+    it.each([
+      '/user-movies/{id}',
+      ...[...lists, 'authors', 'directors'].map(
+        (list) => `/user/{guid}/${list}`,
+      ),
+    ])('требует Bearer и описывает ошибки GET %s', (path) => {
+      const operation = document.paths[path]?.get;
+      expect(operation?.security).toEqual([{ bearer: [] }]);
+      expect(operation?.responses[401]).toHaveProperty(
+        'headers.WWW-Authenticate.schema.example',
+        'Bearer',
+      );
+      for (const status of [401, 404, 500]) {
+        expect(operation?.responses[status]).toMatchObject({
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/ApiErrorDto' },
+            },
+          },
+        });
+      }
+    });
+  });
+
+  it('учитывает понижение роли при чтении чужих списков с прежним JWT', async () => {
+    const viewer = await createActor(api, {
+      username: 'former_admin',
+      role: UserRole.ADMIN,
+    });
+    const read = (path: string) =>
+      request(api.server).get(path).auth(viewer.token, { type: 'bearer' });
+    const entry = inactive.current.movies;
+    await read(`/user-movies/${entry.id}`)
+      .expect(200)
+      .expect(expectEntry('movies', entry));
+
+    await request(api.server)
+      .patch(`/users/${viewer.id}/role`)
+      .auth(actors.admin.token, { type: 'bearer' })
+      .send({ role: UserRole.USER })
+      .expect(200);
+    for (const list of [...lists, 'authors', 'directors']) {
+      await read(`/user/${inactive.owner.id}/${list}`).expect(
+        404,
+        missingOwner,
+      );
+    }
+    await read(`/user-movies/${entry.id}`).expect(404, missingMovie);
+  });
+
+  function requiresVisibleOwner(byGuid: (guid: string) => request.Test) {
+    requiresSession(() => byGuid(rejected.owner.id));
+
+    it.each(['user', 'guest'] as const)(
+      'скрывает неактивного владельца от %s даже при подмене области доступа',
+      async (role) => {
+        await byGuid(inactive.owner.id)
+          .auth(actors[role].token, { type: 'bearer' })
+          .query({ ownerScope: 'all' })
+          .expect(404, missingOwner);
+      },
+    );
+
+    it.each(['user', 'admin'] as const)(
+      'возвращает 404 для неизвестного владельца для %s',
+      async (role) => {
+        await byGuid(MISSING_ID)
+          .auth(actors[role].token, { type: 'bearer' })
+          .expect(404, missingOwner);
+      },
+    );
+
+    it('отклоняет некорректный GUID с 404', async () => {
+      await byGuid('not-a-guid')
+        .auth(actors.user.token, { type: 'bearer' })
+        .expect(404, invalidGuid);
+    });
   }
 
   for (const list of lists) {
@@ -706,14 +817,10 @@ describe('UserListsController (e2e)', () => {
       const byGuid = (guid: string) =>
         request(api.server).get(`/user/${guid}/${list}`);
 
-      it('без токена возвращает записи указанного владельца', async () => {
-        await byGuid(rejected.owner.id)
-          .expect(200)
-          .expect(expectRows(list, [rejected.byGuid[list]]));
-      });
+      requiresVisibleOwner(byGuid);
 
       it.each(['user', 'guest', 'admin'] as const)(
-        'для %s выбирает чужой список по GUID независимо от сессии',
+        'для %s выбирает список другого активного владельца по GUID',
         async (role) => {
           await byGuid(rejected.owner.id)
             .auth(actors[role].token, { type: 'bearer' })
@@ -731,6 +838,7 @@ describe('UserListsController (e2e)', () => {
 
       it('возвращает обе записи владельца, включая запись с пустыми полями', async () => {
         await byGuid(actors.user.id)
+          .auth(actors.user.token, { type: 'bearer' })
           .expect(200)
           .expect((response) => {
             const rows = response.body as PersonalEntry[];
@@ -743,15 +851,9 @@ describe('UserListsController (e2e)', () => {
       });
 
       it('возвращает пустой список существующего владельца без записей', async () => {
-        await byGuid(empty.id).expect(200, []);
-      });
-
-      it('возвращает пустой список для неизвестного GUID', async () => {
-        await byGuid(MISSING_ID).expect(200, []);
-      });
-
-      it('отклоняет некорректный GUID с 404', async () => {
-        await byGuid('not-a-guid').expect(404, invalidGuid);
+        await byGuid(empty.id)
+          .auth(actors.user.token, { type: 'bearer' })
+          .expect(200, []);
       });
     });
   }
@@ -852,9 +954,24 @@ describe('UserListsController (e2e)', () => {
   describe('GET /user-movies/:id', () => {
     const movie = (id: string) => request(api.server).get(`/user-movies/${id}`);
 
-    it('без токена возвращает запись с полной карточкой и режиссёрами без movieId', async () => {
+    requiresSession(() => movie(reader.current.movies.id));
+
+    it.each(['user', 'guest'] as const)(
+      'скрывает от %s отзыв неактивного владельца по ID записи',
+      async (role) => {
+        await movie(inactive.current.movies.id)
+          .auth(actors[role].token, { type: 'bearer' })
+          .query({ userId: actors[role].id, ownerScope: 'all' })
+          .expect(404, missingMovie);
+      },
+    );
+
+    it('возвращает запись с полной карточкой и режиссёрами без movieId', async () => {
       const entry = reader.current.movies;
-      await movie(entry.id).expect(200).expect(expectEntry('movies', entry));
+      await movie(entry.id)
+        .auth(actors.user.token, { type: 'bearer' })
+        .expect(200)
+        .expect(expectEntry('movies', entry));
       await readCatalogMovie(entry.movie);
     });
 
@@ -870,7 +987,9 @@ describe('UserListsController (e2e)', () => {
     );
 
     it('возвращает пустой массив режиссёров и личные поля со значением null', async () => {
-      await movie(older.current.movies.id).expect(200, older.current.movies);
+      await movie(older.current.movies.id)
+        .auth(actors.user.token, { type: 'bearer' })
+        .expect(200, older.current.movies);
     });
 
     it('возвращает ADMIN запись неактивного владельца', async () => {
@@ -882,15 +1001,21 @@ describe('UserListsController (e2e)', () => {
     });
 
     it('возвращает 404 для неизвестной записи', async () => {
-      await movie(MISSING_ID).expect(404, missingMovie);
+      await movie(MISSING_ID)
+        .auth(actors.user.token, { type: 'bearer' })
+        .expect(404, missingMovie);
     });
 
     it('отличает ID фильма от ID записи', async () => {
-      await movie(catalog.main.movie.id).expect(404, missingMovie);
+      await movie(catalog.main.movie.id)
+        .auth(actors.user.token, { type: 'bearer' })
+        .expect(404, missingMovie);
     });
 
     it('указывает ошибку id при неверном UUID', async () => {
-      await movie('not-a-uuid').expect(404, invalidId);
+      await movie('not-a-uuid')
+        .auth(actors.user.token, { type: 'bearer' })
+        .expect(404, invalidId);
     });
   });
 
@@ -1208,6 +1333,7 @@ describe('UserListsController (e2e)', () => {
       expect(row.id).not.toBe(movie.id);
       await request(api.server)
         .get(`/user-movies/${row.id}`)
+        .auth(actor.token, { type: 'bearer' })
         .expect(200)
         .expect(expectEntry('movies', row));
       await currentList('movies', actor, [row]);
@@ -1227,6 +1353,7 @@ describe('UserListsController (e2e)', () => {
       await createdMovie(response, newEntries, movie, personal);
       await request(api.server)
         .get(`/user-movies/${reader.current.movies.id}`)
+        .auth(actors.user.token, { type: 'bearer' })
         .expect(200)
         .expect(expectEntry('movies', reader.current.movies));
       await readCatalogMovie(movie);
@@ -1312,7 +1439,9 @@ describe('UserListsController (e2e)', () => {
       expect(conflicts).toHaveLength(31);
       for (const conflict of conflicts)
         expect(conflict.body).toEqual(duplicateMovie);
-      await createdMovie(created[0], race, movie);
+      const [success] = created;
+      if (!success) throw new Error('Нет успешного добавления фильма');
+      await createdMovie(success, race, movie);
     });
 
     it.each([
@@ -1871,16 +2000,20 @@ describe('UserListsController (e2e)', () => {
         .delete(path)
         .auth(owner.token, { type: 'bearer' })
         .expect(200, { id: row.id });
-      await request(api.server).get(path).expect(404, missingMovie);
+      await request(api.server)
+        .get(path)
+        .auth(owner.token, { type: 'bearer' })
+        .expect(404, missingMovie);
       await readCatalogMovie(row.movie);
       await request(api.server)
         .get(`/user-movies/${reader.current.movies.id}`)
+        .auth(actors.user.token, { type: 'bearer' })
         .expect(200)
         .expect(expectEntry('movies', reader.current.movies));
     });
   });
 
-  // У заглушек проверяем только прохождение middleware и проверку UUID.
+  // У заглушек проверяем допуск, видимость владельца и формат UUID.
   // Их ответы не подтверждают создание, изменение или удаление данных.
   for (const name of ['authors', 'directors'] as const) {
     for (const method of ['get', 'post', 'put', 'delete'] as const) {
@@ -1911,23 +2044,23 @@ describe('UserListsController (e2e)', () => {
     }
 
     describe(`GET /user/:guid/${name}`, () => {
-      it('пропускает запрос к заглушке без токена', async () => {
-        await request(api.server)
-          .get(`/user/${actors.user.id}/${name}`)
-          .expect(200);
-      });
+      const byGuid = (guid: string) =>
+        request(api.server).get(`/user/${guid}/${name}`);
+      requiresVisibleOwner(byGuid);
 
-      it('пропускает запрос к заглушке с действительным токеном', async () => {
-        await request(api.server)
-          .get(`/user/${actors.user.id}/${name}`)
-          .auth(actors.user.token, { type: 'bearer' })
-          .expect(200);
-      });
+      it.each(['user', 'guest', 'admin'] as const)(
+        'возвращает %s пустой список активного владельца',
+        async (role) => {
+          await byGuid(rejected.owner.id)
+            .auth(actors[role].token, { type: 'bearer' })
+            .expect(200, []);
+        },
+      );
 
-      it('отклоняет некорректный GUID с 404', async () => {
-        await request(api.server)
-          .get(`/user/not-a-guid/${name}`)
-          .expect(404, invalidGuid);
+      it('пропускает ADMIN к списку неактивного владельца', async () => {
+        await byGuid(inactive.owner.id)
+          .auth(actors.admin.token, { type: 'bearer' })
+          .expect(200, []);
       });
     });
   }

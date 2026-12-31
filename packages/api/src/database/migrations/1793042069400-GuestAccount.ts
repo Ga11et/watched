@@ -1,5 +1,5 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
-import { GUEST_USER_ID } from '../../users/users.types';
+import { GUEST_USER_ID } from '../../users/users.constants';
 
 export class GuestAccount1793042069400 implements MigrationInterface {
   name = 'GuestAccount1793042069400';

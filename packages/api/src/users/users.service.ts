@@ -1,294 +1,225 @@
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { hash } from 'bcryptjs';
+import type { EntityManager } from 'typeorm';
+import type { ListUsersQueryDto } from './dto/query/list-users-query.dto';
+import type { AuthUserDto } from './dto/response/auth-user.dto';
+import type { UserDto } from './dto/response/user.dto';
+import { GUEST_USER_ID, UserRole } from './users.constants';
+import { toAuthUserDto, toUserAccount, toUserDto } from './users.mapper';
+import { UsersRepository } from './users.repository';
 import {
-  Injectable,
-  ForbiddenException,
-  NotFoundException,
-  UnprocessableEntityException,
-  ConflictException,
-} from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, Repository } from 'typeorm';
-import { User, UserRole } from './entities/user.entity';
-import {
-  canEditUser,
-  canSearchUsersByEmail,
-  canViewInactiveUser,
-  canViewPrivateUserFields,
-  canModifyAccount,
-} from './users.policy';
-import {
-  assertAvailable,
-  normalizeConstraintError,
-  normalizeUser,
+  hasUserChanges,
+  identifierViolations,
   validateUser,
 } from './users.rules';
-import { UserBook } from '../user-lists/entities/user-book.entity';
-import { UserMovie } from '../user-lists/entities/user-movie.entity';
-import { UserSeries } from '../user-lists/entities/user-series.entity';
-import { UserGame } from '../user-lists/entities/user-game.entity';
-import { UserDto } from './dto/user.dto';
-import { UserDeletionSummaryDto } from './dto/user-deletion-summary.dto';
-import { UpdateUserDto } from './dto/update-user.dto';
-import { ChangeUserRoleDto } from './dto/change-user-role.dto';
-import { isUuid } from '../common/utils/uuid.util';
-import type { AuthUser } from '../auth/auth.types';
+import type {
+  AccountManagementAccess,
+  ChangeTarget,
+  DeletionTarget,
+  SaveChangesResult,
+  StoredUser,
+  UserAccount,
+  UserChanges,
+  UserEditAccess,
+  UserProfile,
+  UsersAccess,
+} from './users.types';
 
-type EditableUserFields = Partial<
-  Pick<User, 'name' | 'username' | 'email' | 'role' | 'isActive'>
->;
+const notFound = { kind: 'user_not_found', message: 'User not found' } as const;
 
 @Injectable()
 export class UsersService {
-  constructor(
-    @InjectRepository(User)
-    private usersRepository: Repository<User>,
-    @InjectRepository(UserBook)
-    private userBooksRepository: Repository<UserBook>,
-    @InjectRepository(UserMovie)
-    private userMoviesRepository: Repository<UserMovie>,
-    @InjectRepository(UserSeries)
-    private userSeriesRepository: Repository<UserSeries>,
-    @InjectRepository(UserGame)
-    private userGamesRepository: Repository<UserGame>,
-  ) {}
+  constructor(private readonly users: UsersRepository) {}
 
-  toUserDto(user: User, actor: AuthUser): UserDto {
+  async getCurrentProfile(userId: string): Promise<AuthUserDto | null> {
+    const user = await this.users.findById(userId);
+    return user?.isActive ? toAuthUserDto(user) : null;
+  }
+
+  async findAll(
+    access: UsersAccess,
+    query: ListUsersQueryDto,
+  ): Promise<UserDto[]> {
+    const readAll = access.readScope === 'all';
+    const isActive = readAll ? query.isActive : true;
+    const users = await this.users.findAll({
+      searchEmail: readAll,
+      ...(query.search !== undefined && { search: query.search }),
+      ...(readAll && query.role !== undefined && { role: query.role }),
+      ...(isActive !== undefined && { isActive }),
+    });
+    return users.map((user) =>
+      toUserDto(user, this.canReadEmail(access, user)),
+    );
+  }
+
+  private canReadEmail(access: UsersAccess, user: StoredUser): boolean {
+    return access.readScope === 'all' || access.actorId === user.id;
+  }
+
+  private visibleUser(
+    user: StoredUser | null,
+    access: UsersAccess,
+  ): StoredUser | null {
+    return user && (user.isActive || access.readScope === 'all') ? user : null;
+  }
+
+  async findOne(access: UsersAccess, identifier: string): Promise<UserDto> {
+    const user = this.visibleUser(
+      await this.users.findByIdentifier(identifier),
+      access,
+    );
+    if (!user) throw new NotFoundException(notFound.message);
+    return toUserDto(user, this.canReadEmail(access, user));
+  }
+
+  async saveNewAccount(
+    profile: UserProfile,
+    password: string,
+    manager: EntityManager,
+  ): Promise<UserAccount> {
+    const user = await this.users.create(
+      {
+        ...profile,
+        passwordHash: await hash(password, 10),
+        role: UserRole.USER,
+        isActive: true,
+      },
+      manager,
+    );
+    return toUserAccount(user);
+  }
+
+  async checkIdentifiers(
+    profile: UserProfile,
+    manager: EntityManager,
+    current?: StoredUser,
+  ): Promise<Record<string, string> | null> {
+    const taken = await this.users.takenIdentifiers(profile, manager, current);
+    return taken.username || taken.email ? identifierViolations(taken) : null;
+  }
+
+  uniqueViolations(error: unknown): Record<string, string> | null {
+    const conflict = this.users.uniqueConflict(error);
+    return conflict ? identifierViolations(conflict) : null;
+  }
+
+  private async findVisibleForUpdate(
+    access: UsersAccess,
+    identifier: string,
+    manager: EntityManager,
+  ) {
+    const user = await this.users.findByIdentifierForUpdate(
+      identifier,
+      manager,
+    );
+    return this.visibleUser(user, access);
+  }
+
+  async getEditTargetForUpdate(
+    editor: UserEditAccess,
+    identifier: string,
+    manager: EntityManager,
+  ): Promise<ChangeTarget<'forbidden' | 'shared_guest'>> {
+    const user = await this.findVisibleForUpdate(editor, identifier, manager);
+    if (!user) return notFound;
+    if (editor.editScope === 'own' && editor.actorId !== user.id) {
+      return { kind: 'forbidden', message: 'Cannot edit this user' };
+    }
+    if (user.id === GUEST_USER_ID) {
+      return { kind: 'shared_guest', message: 'Cannot edit guest account' };
+    }
+    return { kind: 'allowed', user };
+  }
+
+  async getRoleChangeTargetForUpdate(
+    access: AccountManagementAccess,
+    identifier: string,
+    manager: EntityManager,
+  ): Promise<ChangeTarget<'shared_guest'>> {
+    const user = await this.findVisibleForUpdate(access, identifier, manager);
+    if (!user) return notFound;
+    if (user.id === GUEST_USER_ID) {
+      return {
+        kind: 'shared_guest',
+        message: 'Cannot change guest account role',
+      };
+    }
+    return { kind: 'allowed', user };
+  }
+
+  async getDeactivationTargetForUpdate(
+    access: AccountManagementAccess,
+    identifier: string,
+    manager: EntityManager,
+  ): Promise<ChangeTarget<'self'>> {
+    const user = await this.findVisibleForUpdate(access, identifier, manager);
+    if (!user) return notFound;
+    if (user.id === access.actorId) {
+      return { kind: 'self', message: 'Cannot deactivate self' };
+    }
+    return { kind: 'allowed', user };
+  }
+
+  async saveChanges(
+    access: UsersAccess,
+    current: StoredUser,
+    changes: UserChanges,
+    manager: EntityManager,
+  ): Promise<SaveChangesResult> {
+    const next = { ...current, ...changes };
+    const violations = validateUser(next);
+    if (Object.keys(violations).length) return { kind: 'invalid', violations };
+
+    const taken = await this.checkIdentifiers(next, manager, current);
+    if (taken) return { kind: 'invalid', violations: taken };
+
+    // Повторная запись прежних значений сохраняет updatedAt.
+    const saved = hasUserChanges(current, next)
+      ? await this.users.update(current.id, changes, manager)
+      : current;
     return {
-      id: user.id,
-      username: user.username,
-      name: user.name,
-      role: user.role,
-      isActive: user.isActive,
-      createdAt: user.createdAt.toISOString(),
-      updatedAt: user.updatedAt.toISOString(),
-      ...(canViewPrivateUserFields(actor, user.id) && {
-        email: user.email,
-      }),
+      kind: 'saved',
+      user: toUserDto(saved, this.canReadEmail(access, saved)),
     };
   }
 
-  async getUserByIdentifier(identifier: string): Promise<User> {
-    const user = isUuid(identifier)
-      ? await this.usersRepository.findOne({ where: { id: identifier } })
-      : await this.usersRepository
-          .createQueryBuilder('user')
-          .where('LOWER(user.username) = LOWER(:username)', {
-            username: identifier,
-          })
-          .getOne();
-
-    if (!user) {
-      throw new NotFoundException('User not found');
-    }
-
-    return user;
-  }
-
-  async getAllUsers(
-    actor: AuthUser,
-    filters: {
-      search?: string;
-      role?: UserRole;
-      isActive?: boolean;
-    },
-  ): Promise<User[]> {
-    let query = this.usersRepository.createQueryBuilder('user');
-
-    if (filters.isActive !== undefined) {
-      query = query.where('user.isActive = :isActive', {
-        isActive: filters.isActive,
-      });
-    }
-
-    if (filters.role) {
-      query = query.andWhere('user.role = :role', { role: filters.role });
-    }
-
-    if (filters.search) {
-      const searchTerm = `%${filters.search.toLowerCase()}%`;
-      const emailCondition = canSearchUsersByEmail(actor)
-        ? ' OR LOWER(user.email) LIKE :search'
-        : '';
-      query = query.andWhere(
-        `(LOWER(user.name) LIKE :search OR LOWER(user.username) LIKE :search${emailCondition})`,
-        { search: searchTerm },
-      );
-    }
-
-    query = query.orderBy('user.createdAt', 'DESC');
-
-    return query.getMany();
-  }
-
-  async updateUser(
+  async getDeletionTarget(
+    access: AccountManagementAccess,
     identifier: string,
-    dto: UpdateUserDto,
-    actor: AuthUser,
-  ): Promise<User> {
-    const id = isUuid(identifier)
-      ? identifier
-      : (await this.getUserByIdentifier(identifier)).id;
-
-    try {
-      return await this.usersRepository.manager.transaction(async (manager) => {
-        const current = await manager.findOne(User, {
-          where: { id },
-          lock: { mode: 'pessimistic_write' },
-        });
-
-        if (!current) {
-          throw new NotFoundException('User not found');
-        }
-
-        if (!current.isActive && !canViewInactiveUser(actor)) {
-          throw new NotFoundException('User not found');
-        }
-
-        if (!canEditUser(actor, current.id)) {
-          throw new ForbiddenException('Cannot edit this user');
-        }
-
-        if (!canModifyAccount(actor, current.id)) {
-          throw new ConflictException('Cannot edit guest account');
-        }
-
-        return this.saveUser(manager, current, normalizeUser(dto));
-      });
-    } catch (error) {
-      throw normalizeConstraintError(error) ?? error;
-    }
-  }
-
-  async deactivateUser(identifier: string, actor: AuthUser): Promise<User> {
-    const id = isUuid(identifier)
-      ? identifier
-      : (await this.getUserByIdentifier(identifier)).id;
-
-    if (id === actor.id) {
-      throw new ConflictException('Cannot deactivate self');
-    }
-
-    return this.usersRepository.manager.transaction(async (manager) => {
-      const current = await manager.findOne(User, {
-        where: { id },
-        lock: { mode: 'pessimistic_write' },
-      });
-
-      if (!current) {
-        throw new NotFoundException('User not found');
-      }
-
-      return this.saveUser(manager, current, { isActive: false });
-    });
-  }
-
-  async getDeletionSummary(
-    identifier: string,
-    actor: AuthUser,
-  ): Promise<UserDeletionSummaryDto> {
-    const user = await this.getUserByIdentifier(identifier);
-
-    if (user.id === actor.id) {
-      throw new ConflictException('Cannot delete self');
-    }
-
-    if (!canModifyAccount(actor, user.id)) {
-      throw new ConflictException('Cannot delete guest account');
-    }
-
-    const [books, movies, series, games] = await Promise.all([
-      this.userBooksRepository.count({ where: { userId: user.id } }),
-      this.userMoviesRepository.count({ where: { userId: user.id } }),
-      this.userSeriesRepository.count({ where: { userId: user.id } }),
-      this.userGamesRepository.count({ where: { userId: user.id } }),
-    ]);
-
-    return { books, movies, series, games };
-  }
-
-  async deleteUser(identifier: string, actor: AuthUser): Promise<void> {
-    const user = await this.getUserByIdentifier(identifier);
-
-    if (user.id === actor.id) {
-      throw new ConflictException('Cannot delete self');
-    }
-
-    if (!canModifyAccount(actor, user.id)) {
-      throw new ConflictException('Cannot delete guest account');
-    }
-
-    await this.usersRepository.manager.transaction(async (manager) => {
-      await manager.delete(UserBook, { userId: user.id });
-      await manager.delete(UserMovie, { userId: user.id });
-      await manager.delete(UserSeries, { userId: user.id });
-      await manager.delete(UserGame, { userId: user.id });
-
-      const { affected } = await manager.delete(User, { id: user.id });
-
-      if (!affected) {
-        throw new NotFoundException('User not found');
-      }
-    });
-  }
-
-  async changeUserRole(
-    identifier: string,
-    dto: ChangeUserRoleDto,
-    actor: AuthUser,
-  ): Promise<User> {
-    const id = isUuid(identifier)
-      ? identifier
-      : (await this.getUserByIdentifier(identifier)).id;
-
-    return this.usersRepository.manager.transaction(async (manager) => {
-      const current = await manager.findOne(User, {
-        where: { id },
-        lock: { mode: 'pessimistic_write' },
-      });
-
-      if (!current) {
-        throw new NotFoundException('User not found');
-      }
-
-      if (!canModifyAccount(actor, current.id)) {
-        throw new ConflictException('Cannot change guest account role');
-      }
-
-      return this.saveUser(manager, current, { role: dto.role });
-    });
-  }
-
-  /**
-   * Checks the resulting profile of the locked row and writes only the fields
-   * whose values actually differ. When nothing differs no UPDATE runs at all.
-   */
-  private async saveUser(
     manager: EntityManager,
-    current: User,
-    fields: EditableUserFields,
-  ): Promise<User> {
-    const next = { ...current, ...fields };
-    const violations = validateUser(next);
+  ): Promise<DeletionTarget> {
+    const user = await this.users.findByIdentifier(identifier, manager);
+    return this.checkDeletion(access, user);
+  }
 
-    if (Object.keys(violations).length > 0) {
-      throw new UnprocessableEntityException({
-        status: 422,
-        message: Object.values(violations)[0],
-        violations,
-      });
-    }
-
-    await assertAvailable(manager, next, current);
-
-    const changed = Object.fromEntries(
-      Object.entries(fields).filter(
-        ([key, value]) => value !== current[key as keyof User],
-      ),
+  async getDeletionTargetForUpdate(
+    access: AccountManagementAccess,
+    identifier: string,
+    manager: EntityManager,
+  ): Promise<DeletionTarget> {
+    const user = await this.users.findByIdentifierForUpdate(
+      identifier,
+      manager,
     );
+    return this.checkDeletion(access, user);
+  }
 
-    if (Object.keys(changed).length > 0) {
-      await manager.update(User, { id: current.id }, changed);
+  private checkDeletion(
+    access: AccountManagementAccess,
+    user: StoredUser | null,
+  ): DeletionTarget {
+    if (!user) return notFound;
+    if (user.id === access.actorId) {
+      return { kind: 'self', message: 'Cannot delete self' };
     }
+    if (user.id === GUEST_USER_ID) {
+      return { kind: 'shared_guest', message: 'Cannot delete guest account' };
+    }
+    return { kind: 'allowed', id: user.id };
+  }
 
-    return manager.findOneByOrFail(User, { id: current.id });
+  remove(userId: string, manager: EntityManager): Promise<void> {
+    return this.users.remove(userId, manager);
   }
 }

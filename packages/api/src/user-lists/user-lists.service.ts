@@ -1,14 +1,12 @@
 import {
-  ConflictException,
   ForbiddenException,
   Injectable,
-  InternalServerErrorException,
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, MoreThanOrEqual, QueryFailedError, Repository } from 'typeorm';
-import { UserRole } from '../users/entities/user.entity';
+import { type EntityManager, In, MoreThanOrEqual, Repository } from 'typeorm';
+import { UserRole } from '../users/users.constants';
 import { UserBook } from './entities/user-book.entity';
 import { UserMovie } from './entities/user-movie.entity';
 import { UserSeries } from './entities/user-series.entity';
@@ -16,32 +14,23 @@ import { UserGame } from './entities/user-game.entity';
 import type { AuthUser } from '../auth/auth.types';
 import { CreateUserBookDto } from './dto/create-user-book.dto';
 import { CreateUserGameDto } from './dto/create-user-game.dto';
-import { CreateUserMovieDto } from './dto/create-user-movie.dto';
+import type { CreateUserMovieDto } from './dto/create-user-movie.dto';
 import { CreateUserSeriesDto } from './dto/create-user-series.dto';
 import { UpdateUserBookDto } from './dto/update-user-book.dto';
 import { UpdateUserGameDto } from './dto/update-user-game.dto';
-import { UpdateUserMovieDto } from './dto/update-user-movie.dto';
+import type { UpdateUserMovieDto } from './dto/update-user-movie.dto';
 import { UpdateUserSeriesDto } from './dto/update-user-series.dto';
 import { Book } from '../books/entities/book.entity';
 import { Author } from '../authors/entities/author.entity';
-import type { UserListMovieDto } from '../movies/dto/response/user-list-movie.dto';
-import { Movie } from '../movies/entities/movie.entity';
-import { toUserListMovieDto } from '../movies/movies.mapper';
+import {
+  toUserBookDto,
+  toUserGameDto,
+  toUserSeriesDto,
+} from './user-lists.mapper';
+import { UserListsRepository } from './user-lists.repository';
+import type { ListsByOwner, UserListCounts } from './user-lists.types';
 import * as fs from 'fs';
 import * as path from 'path';
-
-type UserMovieResponse = Pick<
-  UserMovie,
-  | 'id'
-  | 'userId'
-  | 'rating'
-  | 'watchedAt'
-  | 'comment'
-  | 'createdAt'
-  | 'updatedAt'
-> & {
-  movie: UserListMovieDto;
-};
 
 @Injectable()
 export class UserListsService {
@@ -52,6 +41,7 @@ export class UserListsService {
   );
 
   constructor(
+    private readonly lists: UserListsRepository,
     @InjectRepository(UserBook)
     private readonly userBooksRepository: Repository<UserBook>,
     @InjectRepository(UserMovie)
@@ -64,8 +54,6 @@ export class UserListsService {
     private readonly booksRepository: Repository<Book>,
     @InjectRepository(Author)
     private readonly authorsRepository: Repository<Author>,
-    @InjectRepository(Movie)
-    private readonly moviesRepository: Repository<Movie>,
   ) {
     if (!fs.existsSync(this.booksUploadPath)) {
       fs.mkdirSync(this.booksUploadPath, { recursive: true });
@@ -238,58 +226,6 @@ export class UserListsService {
     return { id };
   }
 
-  async getCurrentUserMovies(userId: string): Promise<UserMovieResponse[]> {
-    const records = await this.userMoviesRepository.find({
-      where: { userId },
-      order: { createdAt: 'DESC' },
-    });
-    return this.withCatalogMovies(records);
-  }
-
-  private async withCatalogMovies(
-    records: UserMovie[],
-  ): Promise<UserMovieResponse[]> {
-    if (!records.length) {
-      return [];
-    }
-
-    const movies = await this.moviesRepository.find({
-      where: { id: In([...new Set(records.map((record) => record.movieId))]) },
-      relations: { directors: true },
-    });
-    const moviesById = new Map(movies.map((movie) => [movie.id, movie]));
-
-    return records.map((record) => {
-      const movie = moviesById.get(record.movieId);
-      if (!movie) {
-        throw new Error(
-          `UserMovie ${record.id} references missing Movie ${record.movieId}`,
-        );
-      }
-      return {
-        id: record.id,
-        userId: record.userId,
-        rating: record.rating,
-        watchedAt: record.watchedAt,
-        comment: record.comment,
-        createdAt: record.createdAt,
-        updatedAt: record.updatedAt,
-        movie: toUserListMovieDto(movie),
-      };
-    });
-  }
-
-  async getUserMovieById(id: string): Promise<UserMovieResponse> {
-    const movie = await this.userMoviesRepository.findOne({ where: { id } });
-
-    if (!movie) {
-      throw new NotFoundException('UserMovie not found');
-    }
-
-    const [record] = await this.withCatalogMovies([movie]);
-    return record;
-  }
-
   async getUserMovieStats(
     userId: string,
   ): Promise<{ total: number; thisMonth: number; avgRating: number | null }> {
@@ -318,92 +254,40 @@ export class UserListsService {
     };
   }
 
-  async createCurrentUserMovie(
-    actor: AuthUser,
+  async createMovieEntry(
+    ids: { readonly userId: string; readonly movieId: string },
     dto: CreateUserMovieDto,
-  ): Promise<UserMovieResponse> {
-    this.ensureCanMutate(actor);
-
-    const movies = await this.moviesRepository.find({
-      where: { title: dto.title },
-      take: 2,
-    });
-    if (!movies.length) {
-      throw new NotFoundException('Movie not found');
-    }
-    if (movies.length > 1) {
-      throw new ConflictException('Multiple movies have this exact title');
-    }
-    const [movie] = movies;
-
-    const existing = await this.userMoviesRepository.findOne({
-      where: { userId: actor.id, movieId: movie.id },
-    });
-    if (existing) {
-      throw new ConflictException('UserMovie already exists');
-    }
-
-    const entity = this.userMoviesRepository.create({
-      userId: actor.id,
-      movieId: movie.id,
-      rating: dto.rating ?? null,
-      watchedAt: dto.watchedAt ? new Date(dto.watchedAt) : null,
-      comment: dto.comment ?? null,
-    });
-
-    try {
-      const saved = await this.userMoviesRepository.save(entity);
-      return this.getUserMovieById(saved.id);
-    } catch (error: unknown) {
-      const message = 'Не удалось добавить фильм в пользовательский список';
-      if (
-        error instanceof QueryFailedError &&
-        'code' in error &&
-        error.code === '23505' &&
-        'constraint' in error &&
-        error.constraint === 'UQ_user_movies_user_movie'
-      ) {
-        throw new ConflictException('UserMovie already exists', {
-          cause: error,
-        });
-      }
-      if (
-        error instanceof QueryFailedError &&
-        'code' in error &&
-        error.code === '23503'
-      ) {
-        throw new NotFoundException(message, { cause: error });
-      }
-      throw new InternalServerErrorException(message, { cause: error });
-    }
+    manager: EntityManager,
+  ): Promise<UserMovie> {
+    const entry = new UserMovie();
+    entry.userId = ids.userId;
+    entry.movieId = ids.movieId;
+    entry.rating = dto.rating ?? null;
+    entry.watchedAt = dto.watchedAt ? new Date(dto.watchedAt) : null;
+    entry.comment = dto.comment ?? null;
+    return this.lists.saveMovie(entry, manager);
   }
 
-  async updateCurrentUserMovie(
+  movieConflict(error: unknown): 'duplicate' | 'movie_missing' | null {
+    return this.lists.movieConflict(error);
+  }
+
+  async updateMovieEntry(
     id: string,
     actor: AuthUser,
     dto: UpdateUserMovieDto,
-  ): Promise<UserMovieResponse> {
-    this.ensureCanMutate(actor);
+    manager: EntityManager,
+  ): Promise<UserMovie | 'not_found' | 'forbidden'> {
+    const entry = await this.lists.findMovie(id, manager);
+    if (!entry) return 'not_found';
+    if (!this.canAccessResource(actor, entry.userId)) return 'forbidden';
 
-    const entity = await this.userMoviesRepository.findOne({ where: { id } });
-    if (!entity) {
-      throw new NotFoundException('Record not found');
-    }
-
-    this.ensureCanAccessResource(actor, entity.userId);
-
-    if (dto.rating !== undefined) {
-      entity.rating = dto.rating;
-    }
+    if (dto.rating !== undefined) entry.rating = dto.rating;
     if (dto.watchedAt !== undefined) {
-      entity.watchedAt = dto.watchedAt ? new Date(dto.watchedAt) : null;
+      entry.watchedAt = dto.watchedAt ? new Date(dto.watchedAt) : null;
     }
-    if (dto.comment !== undefined) {
-      entity.comment = dto.comment;
-    }
-
-    const saved = await this.userMoviesRepository.save(entity);
-    return this.getUserMovieById(saved.id);
+    if (dto.comment !== undefined) entry.comment = dto.comment;
+    return this.lists.saveMovie(entry, manager);
   }
 
   async removeCurrentUserMovie(
@@ -568,26 +452,47 @@ export class UserListsService {
     return { id };
   }
 
-  getUserBooksByGuid(guid: string): Promise<UserBook[]> {
-    return this.userBooksRepository.find({
-      where: { userId: guid },
-      relations: { book: true },
-    });
+  async checkEntryOwner(
+    list: keyof UserListCounts,
+    ids: { readonly entryId: string; readonly actorId: string },
+  ): Promise<void> {
+    const owner = await this.lists.findOwnerId(list, ids.entryId);
+    if (!owner) throw new NotFoundException('Record not found');
+    if (owner !== ids.actorId) throw new ForbiddenException('Access denied');
   }
 
-  async getUserMoviesByGuid(guid: string): Promise<UserMovieResponse[]> {
-    const records = await this.userMoviesRepository.find({
-      where: { userId: guid },
-    });
-    return this.withCatalogMovies(records);
+  findMovieEntry(
+    id: string,
+    manager: EntityManager,
+  ): Promise<UserMovie | null> {
+    return this.lists.findMovie(id, manager);
   }
 
-  getUserSeriesByGuid(guid: string): Promise<UserSeries[]> {
-    return this.userSeriesRepository.find({ where: { userId: guid } });
+  moviesByOwner(userId: string, manager: EntityManager): Promise<UserMovie[]> {
+    return this.lists.moviesByOwner(userId, manager);
   }
 
-  getUserGamesByGuid(guid: string): Promise<UserGame[]> {
-    return this.userGamesRepository.find({ where: { userId: guid } });
+  async booksByOwner(
+    userId: string,
+    manager: EntityManager,
+  ): Promise<ListsByOwner['books']> {
+    return (await this.lists.booksByOwner(userId, manager)).map(toUserBookDto);
+  }
+
+  async seriesByOwner(
+    userId: string,
+    manager: EntityManager,
+  ): Promise<ListsByOwner['series']> {
+    return (await this.lists.seriesByOwner(userId, manager)).map(
+      toUserSeriesDto,
+    );
+  }
+
+  async gamesByOwner(
+    userId: string,
+    manager: EntityManager,
+  ): Promise<ListsByOwner['games']> {
+    return (await this.lists.gamesByOwner(userId, manager)).map(toUserGameDto);
   }
 
   private ensureCanMutate(actor: AuthUser): void {
@@ -596,18 +501,18 @@ export class UserListsService {
     }
   }
 
+  private canAccessResource(actor: AuthUser, resourceUserId: string): boolean {
+    return (
+      actor.role === UserRole.ADMIN ||
+      (actor.role === UserRole.USER && actor.id === resourceUserId)
+    );
+  }
+
   private ensureCanAccessResource(
     actor: AuthUser,
     resourceUserId: string,
   ): void {
-    if (actor.role === UserRole.ADMIN) {
-      return;
-    }
-
-    if (actor.role === UserRole.USER && actor.id === resourceUserId) {
-      return;
-    }
-
+    if (this.canAccessResource(actor, resourceUserId)) return;
     throw new ForbiddenException('Access denied');
   }
 }

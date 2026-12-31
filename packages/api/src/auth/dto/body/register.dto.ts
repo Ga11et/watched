@@ -21,6 +21,7 @@ export class RegisterDto {
   @ApiPropertyOptional({
     description: 'Уникальный username пользователя',
     example: 'testuser',
+    type: String,
     nullable: true,
   })
   @IsOptional()
@@ -30,6 +31,7 @@ export class RegisterDto {
   @ApiPropertyOptional({
     description: 'Уникальный email пользователя',
     example: 'test@example.com',
+    type: String,
     nullable: true,
   })
   @IsOptional()

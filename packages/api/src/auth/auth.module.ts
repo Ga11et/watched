@@ -1,14 +1,24 @@
 import { Module } from '@nestjs/common';
-import { TypeOrmModule } from '@nestjs/typeorm';
-import { User } from '../users/entities/user.entity';
+import { APP_GUARD } from '@nestjs/core';
+import { UsersModule } from '../users/users.module';
+import { LoginAsGuestAction } from './actions/login-as-guest.action';
+import { LoginAction } from './actions/login.action';
+import { RegisterUserAction } from './actions/register-user.action';
 import { AuthController } from './auth.controller';
-import { AuthService } from './auth.service';
+import { AuthGuard } from './auth.guards';
 import { JwtService } from './jwt.service';
+import { ResolveSessionQuery } from './queries/resolve-session.query';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([User])],
+  imports: [UsersModule],
   controllers: [AuthController],
-  providers: [AuthService, JwtService],
-  exports: [AuthService, JwtService, TypeOrmModule],
+  providers: [
+    JwtService,
+    RegisterUserAction,
+    LoginAction,
+    LoginAsGuestAction,
+    ResolveSessionQuery,
+    { provide: APP_GUARD, useClass: AuthGuard },
+  ],
 })
 export class AuthModule {}

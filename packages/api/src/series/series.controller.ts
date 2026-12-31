@@ -7,11 +7,13 @@ import {
   Put,
   Delete,
   Query,
+  UseGuards,
   UseInterceptors,
   UploadedFile,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
+  ApiForbiddenResponse,
   ApiTags,
   ApiOperation,
   ApiResponse,
@@ -20,17 +22,26 @@ import {
   ApiConsumes,
   ApiQuery,
 } from '@nestjs/swagger';
+import { ApiBearerSession } from '../auth/auth.decorators';
+import { ApiErrorDto } from '../common/dto/response/api-error.dto';
+import { adminOnlyGuard } from './series.guards';
 import { SeriesService } from './series.service';
 import { Series } from './entities/series.entity';
 import { CreateSeriesDto } from './dto/create-series.dto';
 import { UpdateSeriesDto } from './dto/update-series.dto';
 
 @ApiTags('series')
+@ApiBearerSession()
 @Controller('series')
 export class SeriesController {
   constructor(private readonly seriesService: SeriesService) {}
 
   @Post()
+  @UseGuards(adminOnlyGuard)
+  @ApiForbiddenResponse({
+    type: ApiErrorDto,
+    description: 'Требуются права администратора',
+  })
   @UseInterceptors(FileInterceptor('poster'))
   @ApiConsumes('multipart/form-data')
   @ApiOperation({
@@ -136,6 +147,11 @@ export class SeriesController {
   }
 
   @Put(':id')
+  @UseGuards(adminOnlyGuard)
+  @ApiForbiddenResponse({
+    type: ApiErrorDto,
+    description: 'Требуются права администратора',
+  })
   @UseInterceptors(FileInterceptor('poster'))
   @ApiConsumes('multipart/form-data')
   @ApiOperation({
@@ -165,6 +181,11 @@ export class SeriesController {
   }
 
   @Delete(':id')
+  @UseGuards(adminOnlyGuard)
+  @ApiForbiddenResponse({
+    type: ApiErrorDto,
+    description: 'Требуются права администратора',
+  })
   @ApiOperation({
     summary: 'Удалить сериал',
     description: 'Удаляет сериал из справочника',

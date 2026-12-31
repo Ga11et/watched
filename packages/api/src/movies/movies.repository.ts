@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { type EntityManager, QueryFailedError, Repository } from 'typeorm';
+import { type EntityManager, In, QueryFailedError, Repository } from 'typeorm';
 import type { ListMoviesQueryDto } from './dto/query/list-movies-query.dto';
 import type { MovieStatsDto } from './dto/response/movie-stats.dto';
 import { Movie } from './entities/movie.entity';
@@ -65,6 +65,27 @@ export class MoviesRepository {
       .getRawOne<{ total: number; thisMonth: number }>();
     if (!stats) throw new Error('Не получена статистика фильмов');
     return { total: stats.total, thisMonth: stats.thisMonth };
+  }
+
+  findForList(
+    ids: readonly string[],
+    manager: EntityManager,
+  ): Promise<Movie[]> {
+    return manager.find(Movie, {
+      where: { id: In(ids) },
+      relations: { directors: true },
+    });
+  }
+
+  findIdsByTitle(
+    title: string,
+    manager: EntityManager,
+  ): Promise<Pick<Movie, 'id'>[]> {
+    return manager.find(Movie, {
+      where: { title },
+      select: { id: true },
+      take: 2,
+    });
   }
 
   findById(id: string): Promise<Movie | null> {

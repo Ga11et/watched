@@ -1,8 +1,10 @@
 import {
   Body,
+  ConflictException,
   Controller,
-  Delete,
   ForbiddenException,
+  Delete,
+  InternalServerErrorException,
   Get,
   NotFoundException,
   Param,
@@ -10,24 +12,46 @@ import {
   Post,
   Put,
   Req,
-  UnauthorizedException,
   UploadedFile,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import {
-  ApiBearerAuth,
   ApiBody,
+  ApiInternalServerErrorResponse,
+  ApiNotFoundResponse,
   ApiOperation,
   ApiParam,
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
-import { UserRole } from '../users/entities/user.entity';
-import type { AuthUser } from '../auth/auth.types';
-import { RolesGuard } from '../auth/roles.guard';
+import { ApiBearerSession } from '../auth/auth.decorators';
+import type { RequestWithUser } from '../auth/auth.types';
+import { ApiErrorDto } from '../common/dto/response/api-error.dto';
+import { GetUserListQuery } from './queries/get-user-list.query';
+import { GetUserMovieQuery } from './queries/get-user-movie.query';
+import {
+  bookEntryGuard,
+  gameEntryGuard,
+  listReadGuard,
+  movieEntryGuard,
+  seriesEntryGuard,
+  userOrAdminGuard,
+} from './user-lists.guards';
+import type {
+  ListReadAccess,
+  ListReadResult,
+  ListsByOwner,
+  CreateUserMovieResult,
+  UpdateUserMovieResult,
+} from './user-lists.types';
 import { UserBook } from './entities/user-book.entity';
-import { UserMovie } from './entities/user-movie.entity';
+import { UserMovieDto } from './dto/response/user-movie.dto';
+import { UserBookDto } from './dto/response/user-book.dto';
+import { UserGameDto } from './dto/response/user-game.dto';
+import { UserSeriesDto } from './dto/response/user-series.dto';
+import { CreateUserMovieAction } from './actions/create-user-movie.action';
+import { UpdateUserMovieAction } from './actions/update-user-movie.action';
 import { UserSeries } from './entities/user-series.entity';
 import { UserGame } from './entities/user-game.entity';
 import { CreateUserBookDto } from './dto/create-user-book.dto';
@@ -51,31 +75,35 @@ function uuidParamPipe(field: 'id' | 'guid'): ParseUUIDPipe {
 const resourceIdPipe = uuidParamPipe('id');
 const guidPipe = uuidParamPipe('guid');
 
-interface AuthenticatedRequest {
-  user?: AuthUser;
-}
+type ListReadRequest = RequestWithUser & ListReadAccess;
 
 @ApiTags('user-lists')
+@ApiBearerSession()
+@ApiInternalServerErrorResponse({
+  type: ApiErrorDto,
+  description: 'Ошибка сервера',
+})
 @Controller()
 export class UserListsController {
-  constructor(private readonly userListsService: UserListsService) {}
+  constructor(
+    private readonly userListsService: UserListsService,
+    private readonly getUserList: GetUserListQuery,
+    private readonly getUserMovie: GetUserMovieQuery,
+    private readonly createUserMovie: CreateUserMovieAction,
+    private readonly updateUserMovie: UpdateUserMovieAction,
+  ) {}
 
   @Get('user-books')
-  @ApiBearerAuth()
+  @UseGuards(userOrAdminGuard)
   @ApiOperation({ summary: 'Получить книги текущего пользователя' })
   @ApiResponse({ status: 200, type: [UserBook] })
-  getCurrentUserBooks(@Req() request: AuthenticatedRequest) {
-    const user = this.getAuthenticatedUser(request);
-
-    if (user.role === UserRole.GUEST) {
-      throw new ForbiddenException('Access denied');
-    }
-
+  getCurrentUserBooks(@Req() request: RequestWithUser) {
+    const user = request.user;
     return this.userListsService.getCurrentUserBooks(user.id);
   }
 
   @Get('user-books/stats')
-  @ApiBearerAuth()
+  @UseGuards(userOrAdminGuard)
   @ApiOperation({
     summary: 'Получить статистику книг текущего пользователя',
     description: 'Возвращает total, thisMonth (по readAt), avgRating',
@@ -99,75 +127,58 @@ export class UserListsController {
       },
     },
   })
-  getUserBookStats(@Req() request: AuthenticatedRequest) {
-    const user = this.getAuthenticatedUser(request);
-
-    if (user.role === UserRole.GUEST) {
-      throw new ForbiddenException('Access denied');
-    }
-
+  getUserBookStats(@Req() request: RequestWithUser) {
+    const user = request.user;
     return this.userListsService.getUserBookStats(user.id);
   }
 
   @Get('user-books/:id')
-  @ApiBearerAuth()
+  @UseGuards(userOrAdminGuard)
   @ApiOperation({ summary: 'Получить книгу текущего пользователя по GUID' })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiResponse({ status: 200, type: UserBook })
   getCurrentUserBook(
     @Param('id', resourceIdPipe) id: string,
-    @Req() request: AuthenticatedRequest,
+    @Req() request: RequestWithUser,
   ) {
-    const user = this.getAuthenticatedUser(request);
-
-    if (user.role === UserRole.GUEST) {
-      throw new ForbiddenException('Access denied');
-    }
-
+    const user = request.user;
     return this.userListsService.getCurrentUserBook(user.id, id);
   }
 
   @Post('user-books')
   @UseInterceptors(FileInterceptor('cover'))
-  @UseGuards(RolesGuard)
-  @ApiBearerAuth()
+  @UseGuards(userOrAdminGuard)
   @ApiOperation({ summary: 'Добавить книгу в список текущего пользователя' })
   @ApiBody({ type: CreateUserBookDto })
   @ApiResponse({ status: 201, type: UserBook })
   createCurrentUserBook(
-    @Req() request: AuthenticatedRequest,
+    @Req() request: RequestWithUser,
     @Body() dto: CreateUserBookDto,
     @UploadedFile() cover?: Express.Multer.File,
   ) {
     return this.userListsService.createCurrentUserBook(
-      this.getAuthenticatedUser(request),
+      request.user,
       dto,
       cover,
     );
   }
 
   @Put('user-books/:id')
-  @UseGuards(RolesGuard)
-  @ApiBearerAuth()
+  @UseGuards(bookEntryGuard)
   @ApiOperation({ summary: 'Обновить запись книги в списке пользователя' })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiBody({ type: UpdateUserBookDto })
   @ApiResponse({ status: 200, type: UserBook })
   updateCurrentUserBook(
     @Param('id', resourceIdPipe) id: string,
-    @Req() request: AuthenticatedRequest,
+    @Req() request: RequestWithUser,
     @Body() dto: UpdateUserBookDto,
   ) {
-    return this.userListsService.updateCurrentUserBook(
-      id,
-      this.getAuthenticatedUser(request),
-      dto,
-    );
+    return this.userListsService.updateCurrentUserBook(id, request.user, dto);
   }
 
   @Delete('user-books/:id')
-  @UseGuards(RolesGuard)
-  @ApiBearerAuth()
+  @UseGuards(bookEntryGuard)
   @ApiOperation({ summary: 'Удалить запись книги из списка пользователя' })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiResponse({
@@ -176,25 +187,27 @@ export class UserListsController {
   })
   removeCurrentUserBook(
     @Param('id', resourceIdPipe) id: string,
-    @Req() request: AuthenticatedRequest,
+    @Req() request: RequestWithUser,
   ) {
-    return this.userListsService.removeCurrentUserBook(
-      id,
-      this.getAuthenticatedUser(request),
-    );
+    return this.userListsService.removeCurrentUserBook(id, request.user);
   }
 
   @Get('user-movies')
-  @ApiBearerAuth()
   @ApiOperation({ summary: 'Получить фильмы текущего пользователя' })
-  @ApiResponse({ status: 200, type: [UserMovie] })
-  getCurrentUserMovies(@Req() request: AuthenticatedRequest) {
-    const user = this.getAuthenticatedUser(request);
-    return this.userListsService.getCurrentUserMovies(user.id);
+  @ApiResponse({ status: 200, type: [UserMovieDto] })
+  async getCurrentUserMovies(
+    @Req() request: RequestWithUser,
+  ): Promise<UserMovieDto[]> {
+    return this.readResult(
+      await this.getUserList.execute('movies', {
+        userId: request.user.id,
+        scope: 'active',
+      }),
+    );
   }
 
   @Get('user-movies/stats')
-  @ApiBearerAuth()
+  @UseGuards(userOrAdminGuard)
   @ApiOperation({
     summary: 'Получить статистику фильмов текущего пользователя',
     description: 'Возвращает total, thisMonth (по watchedAt), avgRating',
@@ -218,27 +231,29 @@ export class UserListsController {
       },
     },
   })
-  getUserMovieStats(@Req() request: AuthenticatedRequest) {
-    const user = this.getAuthenticatedUser(request);
-
-    if (user.role === UserRole.GUEST) {
-      throw new ForbiddenException('Access denied');
-    }
-
+  getUserMovieStats(@Req() request: RequestWithUser) {
+    const user = request.user;
     return this.userListsService.getUserMovieStats(user.id);
   }
 
   @Get('user-movies/:id')
+  @UseGuards(listReadGuard)
+  @ApiNotFoundResponse({
+    type: ApiErrorDto,
+    description: 'Запись не найдена или владелец скрыт',
+  })
   @ApiOperation({ summary: 'Получить запись фильма пользователя по GUID' })
   @ApiParam({ name: 'id', format: 'uuid' })
-  @ApiResponse({ status: 200, type: UserMovie })
-  getUserMovieById(@Param('id', resourceIdPipe) id: string) {
-    return this.userListsService.getUserMovieById(id);
+  @ApiResponse({ status: 200, type: UserMovieDto })
+  async getUserMovieById(
+    @Param('id', resourceIdPipe) id: string,
+    @Req() { ownerScope }: ListReadRequest,
+  ): Promise<UserMovieDto> {
+    return this.readResult(await this.getUserMovie.execute(id, ownerScope));
   }
 
   @Post('user-movies')
-  @UseGuards(RolesGuard)
-  @ApiBearerAuth()
+  @UseGuards(userOrAdminGuard)
   @ApiOperation({
     summary: 'Добавить существующий фильм по точному названию',
     description:
@@ -247,7 +262,7 @@ export class UserListsController {
       'Фильм не создаётся и не редактируется.',
   })
   @ApiBody({ type: CreateUserMovieDto })
-  @ApiResponse({ status: 201, type: UserMovie })
+  @ApiResponse({ status: 201, type: UserMovieDto })
   @ApiResponse({
     status: 404,
     description: 'Фильм с точным названием не найден',
@@ -261,38 +276,33 @@ export class UserListsController {
     status: 422,
     description: 'Невалидное тело запроса или лишние поля',
   })
-  createCurrentUserMovie(
-    @Req() request: AuthenticatedRequest,
+  async createCurrentUserMovie(
+    @Req() request: RequestWithUser,
     @Body() dto: CreateUserMovieDto,
-  ) {
-    return this.userListsService.createCurrentUserMovie(
-      this.getAuthenticatedUser(request),
-      dto,
+  ): Promise<UserMovieDto> {
+    return this.movieResult(
+      await this.createUserMovie.execute(request.user.id, dto),
     );
   }
 
   @Put('user-movies/:id')
-  @UseGuards(RolesGuard)
-  @ApiBearerAuth()
+  @UseGuards(movieEntryGuard)
   @ApiOperation({ summary: 'Обновить запись фильма в списке пользователя' })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiBody({ type: UpdateUserMovieDto })
-  @ApiResponse({ status: 200, type: UserMovie })
-  updateCurrentUserMovie(
+  @ApiResponse({ status: 200, type: UserMovieDto })
+  async updateCurrentUserMovie(
     @Param('id', resourceIdPipe) id: string,
-    @Req() request: AuthenticatedRequest,
+    @Req() request: RequestWithUser,
     @Body() dto: UpdateUserMovieDto,
-  ) {
-    return this.userListsService.updateCurrentUserMovie(
-      id,
-      this.getAuthenticatedUser(request),
-      dto,
+  ): Promise<UserMovieDto> {
+    return this.movieResult(
+      await this.updateUserMovie.execute(id, request.user, dto),
     );
   }
 
   @Delete('user-movies/:id')
-  @UseGuards(RolesGuard)
-  @ApiBearerAuth()
+  @UseGuards(movieEntryGuard)
   @ApiOperation({ summary: 'Удалить запись фильма из списка пользователя' })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiResponse({
@@ -301,61 +311,47 @@ export class UserListsController {
   })
   removeCurrentUserMovie(
     @Param('id', resourceIdPipe) id: string,
-    @Req() request: AuthenticatedRequest,
+    @Req() request: RequestWithUser,
   ) {
-    return this.userListsService.removeCurrentUserMovie(
-      id,
-      this.getAuthenticatedUser(request),
-    );
+    return this.userListsService.removeCurrentUserMovie(id, request.user);
   }
 
   @Get('user-series')
-  @ApiBearerAuth()
   @ApiOperation({ summary: 'Получить сериалы текущего пользователя' })
   @ApiResponse({ status: 200, type: [UserSeries] })
-  getCurrentUserSeries(@Req() request: AuthenticatedRequest) {
-    const user = this.getAuthenticatedUser(request);
+  getCurrentUserSeries(@Req() request: RequestWithUser) {
+    const user = request.user;
     return this.userListsService.getCurrentUserSeries(user.id);
   }
 
   @Post('user-series')
-  @UseGuards(RolesGuard)
-  @ApiBearerAuth()
+  @UseGuards(userOrAdminGuard)
   @ApiOperation({ summary: 'Добавить сериал в список текущего пользователя' })
   @ApiBody({ type: CreateUserSeriesDto })
   @ApiResponse({ status: 201, type: UserSeries })
   createCurrentUserSeries(
-    @Req() request: AuthenticatedRequest,
+    @Req() request: RequestWithUser,
     @Body() dto: CreateUserSeriesDto,
   ) {
-    return this.userListsService.createCurrentUserSeries(
-      this.getAuthenticatedUser(request),
-      dto,
-    );
+    return this.userListsService.createCurrentUserSeries(request.user, dto);
   }
 
   @Put('user-series/:id')
-  @UseGuards(RolesGuard)
-  @ApiBearerAuth()
+  @UseGuards(seriesEntryGuard)
   @ApiOperation({ summary: 'Обновить запись сериала в списке пользователя' })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiBody({ type: UpdateUserSeriesDto })
   @ApiResponse({ status: 200, type: UserSeries })
   updateCurrentUserSeries(
     @Param('id', resourceIdPipe) id: string,
-    @Req() request: AuthenticatedRequest,
+    @Req() request: RequestWithUser,
     @Body() dto: UpdateUserSeriesDto,
   ) {
-    return this.userListsService.updateCurrentUserSeries(
-      id,
-      this.getAuthenticatedUser(request),
-      dto,
-    );
+    return this.userListsService.updateCurrentUserSeries(id, request.user, dto);
   }
 
   @Delete('user-series/:id')
-  @UseGuards(RolesGuard)
-  @ApiBearerAuth()
+  @UseGuards(seriesEntryGuard)
   @ApiOperation({ summary: 'Удалить запись сериала из списка пользователя' })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiResponse({
@@ -364,61 +360,47 @@ export class UserListsController {
   })
   removeCurrentUserSeries(
     @Param('id', resourceIdPipe) id: string,
-    @Req() request: AuthenticatedRequest,
+    @Req() request: RequestWithUser,
   ) {
-    return this.userListsService.removeCurrentUserSeries(
-      id,
-      this.getAuthenticatedUser(request),
-    );
+    return this.userListsService.removeCurrentUserSeries(id, request.user);
   }
 
   @Get('user-games')
-  @ApiBearerAuth()
   @ApiOperation({ summary: 'Получить игры текущего пользователя' })
   @ApiResponse({ status: 200, type: [UserGame] })
-  getCurrentUserGames(@Req() request: AuthenticatedRequest) {
-    const user = this.getAuthenticatedUser(request);
+  getCurrentUserGames(@Req() request: RequestWithUser) {
+    const user = request.user;
     return this.userListsService.getCurrentUserGames(user.id);
   }
 
   @Post('user-games')
-  @UseGuards(RolesGuard)
-  @ApiBearerAuth()
+  @UseGuards(userOrAdminGuard)
   @ApiOperation({ summary: 'Добавить игру в список текущего пользователя' })
   @ApiBody({ type: CreateUserGameDto })
   @ApiResponse({ status: 201, type: UserGame })
   createCurrentUserGame(
-    @Req() request: AuthenticatedRequest,
+    @Req() request: RequestWithUser,
     @Body() dto: CreateUserGameDto,
   ) {
-    return this.userListsService.createCurrentUserGame(
-      this.getAuthenticatedUser(request),
-      dto,
-    );
+    return this.userListsService.createCurrentUserGame(request.user, dto);
   }
 
   @Put('user-games/:id')
-  @UseGuards(RolesGuard)
-  @ApiBearerAuth()
+  @UseGuards(gameEntryGuard)
   @ApiOperation({ summary: 'Обновить запись игры в списке пользователя' })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiBody({ type: UpdateUserGameDto })
   @ApiResponse({ status: 200, type: UserGame })
   updateCurrentUserGame(
     @Param('id', resourceIdPipe) id: string,
-    @Req() request: AuthenticatedRequest,
+    @Req() request: RequestWithUser,
     @Body() dto: UpdateUserGameDto,
   ) {
-    return this.userListsService.updateCurrentUserGame(
-      id,
-      this.getAuthenticatedUser(request),
-      dto,
-    );
+    return this.userListsService.updateCurrentUserGame(id, request.user, dto);
   }
 
   @Delete('user-games/:id')
-  @UseGuards(RolesGuard)
-  @ApiBearerAuth()
+  @UseGuards(gameEntryGuard)
   @ApiOperation({ summary: 'Удалить запись игры из списка пользователя' })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiResponse({
@@ -427,12 +409,9 @@ export class UserListsController {
   })
   removeCurrentUserGame(
     @Param('id', resourceIdPipe) id: string,
-    @Req() request: AuthenticatedRequest,
+    @Req() request: RequestWithUser,
   ) {
-    return this.userListsService.removeCurrentUserGame(
-      id,
-      this.getAuthenticatedUser(request),
-    );
+    return this.userListsService.removeCurrentUserGame(id, request.user);
   }
 
   @Get('user-authors')
@@ -488,66 +467,158 @@ export class UserListsController {
   }
 
   @Get('user/:guid/books')
+  @UseGuards(listReadGuard)
+  @ApiNotFoundResponse({
+    type: ApiErrorDto,
+    description: 'Владелец не найден или скрыт',
+  })
   @ApiOperation({ summary: 'Получить книги пользователя по GUID' })
   @ApiParam({ name: 'guid', format: 'uuid' })
-  @ApiResponse({ status: 200, type: [UserBook] })
-  getUserBooksByGuid(@Param('guid', guidPipe) guid: string) {
-    return this.userListsService.getUserBooksByGuid(guid);
+  @ApiResponse({ status: 200, type: [UserBookDto] })
+  async getUserBooksByGuid(
+    @Param('guid', guidPipe) guid: string,
+    @Req() { ownerScope }: ListReadRequest,
+  ): Promise<ListsByOwner['books']> {
+    return this.readResult(
+      await this.getUserList.execute('books', {
+        userId: guid,
+        scope: ownerScope,
+      }),
+    );
   }
 
   @Get('user/:guid/movies')
+  @UseGuards(listReadGuard)
+  @ApiNotFoundResponse({
+    type: ApiErrorDto,
+    description: 'Владелец не найден или скрыт',
+  })
   @ApiOperation({ summary: 'Получить фильмы пользователя по GUID' })
   @ApiParam({ name: 'guid', format: 'uuid' })
-  @ApiResponse({ status: 200, type: [UserMovie] })
-  getUserMoviesByGuid(@Param('guid', guidPipe) guid: string) {
-    return this.userListsService.getUserMoviesByGuid(guid);
+  @ApiResponse({ status: 200, type: [UserMovieDto] })
+  async getUserMoviesByGuid(
+    @Param('guid', guidPipe) guid: string,
+    @Req() { ownerScope }: ListReadRequest,
+  ): Promise<ListsByOwner['movies']> {
+    return this.readResult(
+      await this.getUserList.execute('movies', {
+        userId: guid,
+        scope: ownerScope,
+      }),
+    );
   }
 
   @Get('user/:guid/series')
+  @UseGuards(listReadGuard)
+  @ApiNotFoundResponse({
+    type: ApiErrorDto,
+    description: 'Владелец не найден или скрыт',
+  })
   @ApiOperation({ summary: 'Получить сериалы пользователя по GUID' })
   @ApiParam({ name: 'guid', format: 'uuid' })
-  @ApiResponse({ status: 200, type: [UserSeries] })
-  getUserSeriesByGuid(@Param('guid', guidPipe) guid: string) {
-    return this.userListsService.getUserSeriesByGuid(guid);
+  @ApiResponse({ status: 200, type: [UserSeriesDto] })
+  async getUserSeriesByGuid(
+    @Param('guid', guidPipe) guid: string,
+    @Req() { ownerScope }: ListReadRequest,
+  ): Promise<ListsByOwner['series']> {
+    return this.readResult(
+      await this.getUserList.execute('series', {
+        userId: guid,
+        scope: ownerScope,
+      }),
+    );
   }
 
   @Get('user/:guid/games')
+  @UseGuards(listReadGuard)
+  @ApiNotFoundResponse({
+    type: ApiErrorDto,
+    description: 'Владелец не найден или скрыт',
+  })
   @ApiOperation({ summary: 'Получить игры пользователя по GUID' })
   @ApiParam({ name: 'guid', format: 'uuid' })
-  @ApiResponse({ status: 200, type: [UserGame] })
-  getUserGamesByGuid(@Param('guid', guidPipe) guid: string) {
-    return this.userListsService.getUserGamesByGuid(guid);
+  @ApiResponse({ status: 200, type: [UserGameDto] })
+  async getUserGamesByGuid(
+    @Param('guid', guidPipe) guid: string,
+    @Req() { ownerScope }: ListReadRequest,
+  ): Promise<ListsByOwner['games']> {
+    return this.readResult(
+      await this.getUserList.execute('games', {
+        userId: guid,
+        scope: ownerScope,
+      }),
+    );
   }
 
   @Get('user/:guid/authors')
+  @UseGuards(listReadGuard)
+  @ApiNotFoundResponse({
+    type: ApiErrorDto,
+    description: 'Владелец не найден или скрыт',
+  })
   @ApiOperation({ summary: 'Получить авторов пользователя по GUID' })
   @ApiParam({ name: 'guid', format: 'uuid' })
   @ApiResponse({
     status: 200,
     schema: { type: 'array', items: { type: 'string' } },
   })
-  getUserAuthorsByGuid(@Param('guid', guidPipe) guid: string): string[] {
-    void guid;
-    return [];
+  async getUserAuthorsByGuid(
+    @Param('guid', guidPipe) guid: string,
+    @Req() { ownerScope }: ListReadRequest,
+  ): Promise<ListsByOwner['authors']> {
+    return this.readResult(
+      await this.getUserList.execute('authors', {
+        userId: guid,
+        scope: ownerScope,
+      }),
+    );
   }
 
   @Get('user/:guid/directors')
+  @UseGuards(listReadGuard)
+  @ApiNotFoundResponse({
+    type: ApiErrorDto,
+    description: 'Владелец не найден или скрыт',
+  })
   @ApiOperation({ summary: 'Получить режиссеров пользователя по GUID' })
   @ApiParam({ name: 'guid', format: 'uuid' })
   @ApiResponse({
     status: 200,
     schema: { type: 'array', items: { type: 'string' } },
   })
-  getUserDirectorsByGuid(@Param('guid', guidPipe) guid: string): string[] {
-    void guid;
-    return [];
+  async getUserDirectorsByGuid(
+    @Param('guid', guidPipe) guid: string,
+    @Req() { ownerScope }: ListReadRequest,
+  ): Promise<ListsByOwner['directors']> {
+    return this.readResult(
+      await this.getUserList.execute('directors', {
+        userId: guid,
+        scope: ownerScope,
+      }),
+    );
   }
 
-  private getAuthenticatedUser(request: AuthenticatedRequest): AuthUser {
-    if (!request.user) {
-      throw new UnauthorizedException('Authorization token required');
+  private movieResult(
+    result: CreateUserMovieResult | UpdateUserMovieResult,
+  ): UserMovieDto {
+    if (result.status === 'success') return result.details;
+    switch (result.details.code) {
+      case 'not_found':
+        throw new NotFoundException(result.message);
+      case 'conflict':
+        throw new ConflictException(result.message);
+      case 'forbidden':
+        throw new ForbiddenException(result.message);
+      case 'internal_error':
+        throw new InternalServerErrorException(result.message);
     }
+  }
 
-    return request.user;
+  private readResult<T>(result: ListReadResult<T>): T {
+    if (result.status === 'success') return result.details;
+    if (result.details.code === 'not_found') {
+      throw new NotFoundException(result.message);
+    }
+    throw new InternalServerErrorException('Internal server error');
   }
 }

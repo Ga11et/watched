@@ -18,7 +18,6 @@ import {
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
-  ApiBearerAuth,
   ApiConflictResponse,
   ApiCreatedResponse,
   ApiForbiddenResponse,
@@ -28,10 +27,10 @@ import {
   ApiOkResponse,
   ApiOperation,
   ApiTags,
-  ApiUnauthorizedResponse,
   ApiUnprocessableEntityResponse,
   ApiUnsupportedMediaTypeResponse,
 } from '@nestjs/swagger';
+import { ApiBearerSession } from '../auth/auth.decorators';
 import type { RequestWithUser } from '../auth/auth.types';
 import { ApiErrorDto } from '../common/dto/response/api-error.dto';
 import { CreateMovieAction } from './actions/create-movie.action';
@@ -51,11 +50,7 @@ import { MovieDto } from './dto/response/movie.dto';
 import { MovieStatsDto } from './dto/response/movie-stats.dto';
 
 @ApiTags('movies')
-@ApiBearerAuth()
-@ApiUnauthorizedResponse({
-  type: ApiErrorDto,
-  description: 'Требуется активная сессия',
-})
+@ApiBearerSession()
 @ApiInternalServerErrorResponse({
   type: ApiErrorDto,
   description: 'Ошибка сервера',

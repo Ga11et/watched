@@ -1,109 +1,136 @@
 import {
-  Controller,
-  Get,
-  Post,
   Body,
+  Controller,
   HttpCode,
-  Req,
+  HttpStatus,
+  InternalServerErrorException,
+  Post,
   UnauthorizedException,
+  UnprocessableEntityException,
+  UseGuards,
 } from '@nestjs/common';
 import {
-  ApiTags,
+  ApiBadRequestResponse,
+  ApiCreatedResponse,
+  ApiInternalServerErrorResponse,
+  ApiOkResponse,
   ApiOperation,
-  ApiResponse,
-  ApiBody,
-  ApiBearerAuth,
+  ApiTags,
+  ApiUnauthorizedResponse,
+  ApiUnprocessableEntityResponse,
+  ApiUnsupportedMediaTypeResponse,
 } from '@nestjs/swagger';
-import { AuthService } from './auth.service';
-import { JwtService } from './jwt.service';
-import { RegisterDto } from './dto/register.dto';
-import { LoginDto } from './dto/login.dto';
-import { AuthResponseDto } from './dto/auth-response.dto';
-import { AuthUserDto } from './dto/auth-user.dto';
-import { User } from '../users/entities/user.entity';
-import type { AuthUser } from './auth.types';
-
-interface AuthenticatedRequest {
-  user?: AuthUser;
-}
+import { ApiErrorDto } from '../common/dto/response/api-error.dto';
+import { LoginAsGuestAction } from './actions/login-as-guest.action';
+import { LoginAction } from './actions/login.action';
+import { RegisterUserAction } from './actions/register-user.action';
+import { Public } from './auth.decorators';
+import { emptyBodyGuard, jsonOnlyGuard } from './auth.guards';
+import { LoginDto } from './dto/body/login.dto';
+import { RegisterDto } from './dto/body/register.dto';
+import { AuthResponseDto } from './dto/response/auth-response.dto';
 
 @ApiTags('auth')
-@Controller()
+@ApiBadRequestResponse({ type: ApiErrorDto, description: 'Некорректный JSON' })
+@ApiInternalServerErrorResponse({
+  type: ApiErrorDto,
+  description: 'Ошибка сервера',
+})
+@Controller('auth')
 export class AuthController {
   constructor(
-    private readonly authService: AuthService,
-    private readonly jwtService: JwtService,
+    private readonly registerUser: RegisterUserAction,
+    private readonly loginUser: LoginAction,
+    private readonly loginGuest: LoginAsGuestAction,
   ) {}
 
-  @Post('auth/register')
-  @ApiOperation({ summary: 'Регистрация нового пользователя' })
-  @ApiBody({ type: RegisterDto })
-  @ApiResponse({ status: 201, type: AuthResponseDto })
+  @Post('register')
+  @Public()
+  @UseGuards(jsonOnlyGuard)
+  @ApiOperation({
+    summary: 'Регистрация нового пользователя',
+    description:
+      'Нужен хотя бы один способ входа, логин или email. Создаёт аккаунт с ролью USER и выдаёт токен.',
+  })
+  @ApiCreatedResponse({ type: AuthResponseDto })
+  @ApiUnsupportedMediaTypeResponse({
+    type: ApiErrorDto,
+    description: 'Ожидается application/json',
+  })
+  @ApiUnprocessableEntityResponse({
+    type: ApiErrorDto,
+    description: 'Недопустимые данные, занятый логин или email',
+  })
   async register(@Body() dto: RegisterDto): Promise<AuthResponseDto> {
-    const user = await this.authService.register(dto);
-    return {
-      user: this.toAuthUserDto(user),
-      token: this.jwtService.generateToken(user),
-    };
+    const { name, username, email, password } = dto;
+    const result = await this.registerUser.execute({
+      name,
+      password,
+      ...(username !== undefined && { username }),
+      ...(email !== undefined && { email }),
+    });
+    if (result.status === 'success') return result.details;
+    if (result.details.code === 'invalid') {
+      throw new UnprocessableEntityException({
+        violations: result.details.violations,
+      });
+    }
+    throw new InternalServerErrorException('Internal server error');
   }
 
-  @Post('auth/login')
-  @HttpCode(200)
-  @ApiOperation({ summary: 'Вход пользователя по username или email' })
-  @ApiBody({ type: LoginDto })
-  @ApiResponse({ status: 200, type: AuthResponseDto })
+  @Post('login')
+  @Public()
+  @UseGuards(jsonOnlyGuard)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Вход по логину или email и паролю' })
+  @ApiOkResponse({ type: AuthResponseDto })
+  @ApiUnsupportedMediaTypeResponse({
+    type: ApiErrorDto,
+    description: 'Ожидается application/json',
+  })
+  @ApiUnauthorizedResponse({
+    type: ApiErrorDto,
+    description: 'Неверные данные для входа или неактивная учётная запись',
+  })
+  @ApiUnprocessableEntityResponse({
+    type: ApiErrorDto,
+    description: 'Недопустимые поля запроса',
+  })
   async login(@Body() dto: LoginDto): Promise<AuthResponseDto> {
-    const result = await this.authService.login(dto.identifier, dto.password);
-    return {
-      user: this.toAuthUserDto(result.user),
-      token: this.jwtService.generateToken(result.user),
-    };
+    const result = await this.loginUser.execute({
+      identifier: dto.identifier,
+      password: dto.password,
+    });
+    if (result.status === 'success') return result.details;
+    if (result.details.code === 'internal_error') {
+      throw new InternalServerErrorException('Internal server error');
+    }
+    throw new UnauthorizedException(result.message);
   }
 
-  @Post('auth/guest')
-  @HttpCode(200)
-  @ApiOperation({ summary: 'Вход в общий гостевой аккаунт' })
-  @ApiResponse({ status: 200, type: AuthResponseDto })
-  @ApiResponse({
-    status: 401,
+  @Post('guest')
+  @Public()
+  @UseGuards(emptyBodyGuard)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Вход в общий гостевой аккаунт без пароля',
+    description: 'Запрос без тела.',
+  })
+  @ApiOkResponse({ type: AuthResponseDto })
+  @ApiUnprocessableEntityResponse({
+    type: ApiErrorDto,
+    description: 'Передано тело запроса',
+  })
+  @ApiUnauthorizedResponse({
+    type: ApiErrorDto,
     description: 'Гостевой аккаунт отсутствует или деактивирован',
   })
   async loginAsGuest(): Promise<AuthResponseDto> {
-    const user = await this.authService.loginAsGuest();
-    return {
-      user: this.toAuthUserDto(user),
-      token: this.jwtService.generateToken(user),
-    };
-  }
-
-  @Get('auth/me')
-  @ApiBearerAuth()
-  @ApiOperation({ summary: 'Получение текущего пользователя' })
-  @ApiResponse({ status: 200, type: AuthUserDto })
-  async getMe(@Req() request: AuthenticatedRequest): Promise<AuthUserDto> {
-    const userId = request.user?.id;
-    if (!userId) {
-      throw new UnauthorizedException('Authorization token required');
+    const result = await this.loginGuest.execute();
+    if (result.status === 'success') return result.details;
+    if (result.details.code === 'internal_error') {
+      throw new InternalServerErrorException('Internal server error');
     }
-
-    const user = await this.authService.findUserById(userId);
-    if (!user) {
-      throw new UnauthorizedException('User not found');
-    }
-
-    return this.toAuthUserDto(user);
-  }
-
-  private toAuthUserDto(user: User): AuthUserDto {
-    return {
-      id: user.id,
-      username: user.username,
-      email: user.email,
-      name: user.name,
-      role: user.role,
-      isActive: user.isActive,
-      createdAt: user.createdAt,
-      updatedAt: user.updatedAt,
-    };
+    throw new UnauthorizedException(result.message);
   }
 }

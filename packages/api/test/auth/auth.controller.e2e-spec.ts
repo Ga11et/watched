@@ -1,13 +1,13 @@
+import type { OpenAPIObject } from '@nestjs/swagger';
 import request from 'supertest';
-import { User, UserRole } from '../../src/users/entities/user.entity';
-import { GUEST_USER_ID } from '../../src/users/users.types';
+import { User } from '../../src/users/entities/user.entity';
+import { GUEST_USER_ID, UserRole } from '../../src/users/users.constants';
 import {
   createActor,
   createActors,
   expiredToken,
   startApi,
   TEST_PASSWORD,
-  tokenWithInvalidUserId,
   type Actor,
   type Actors,
   type TestApi,
@@ -37,6 +37,23 @@ const PASSWORD_LENGTH = 'password must be longer than or equal to 6 characters';
 const USERNAME_TAKEN = 'Username already exists';
 const EMAIL_TAKEN = 'Email already exists';
 const INVALID_PASSWORDS = [null, 12345678, false, [], '', '12345'];
+
+const serverError = {
+  status: 500,
+  message: 'Internal server error',
+  violations: {},
+};
+
+async function withInvalidTokenLifetime(check: () => Promise<void>) {
+  const lifetime = process.env.JWT_EXPIRES_IN;
+  process.env.JWT_EXPIRES_IN = 'invalid-duration';
+  try {
+    await check();
+  } finally {
+    if (lifetime === undefined) delete process.env.JWT_EXPIRES_IN;
+    else process.env.JWT_EXPIRES_IN = lifetime;
+  }
+}
 
 const registration = { name: 'Анна', password: TEST_PASSWORD };
 const ownerProfile = {
@@ -92,9 +109,6 @@ describe('AuthController (e2e)', () => {
   let emailOnly: Account;
   let inactive: Actor;
   let reactivated: Actor;
-  let deleted: Actor;
-  let promoted: Actor;
-  let demoted: Actor;
   let migratedGuest: User;
 
   const register = (body: object) =>
@@ -157,7 +171,11 @@ describe('AuthController (e2e)', () => {
     api = await startApi();
     actors = await createActors(api);
     const users = api.db.getRepository(User);
-    migratedGuest = await users.findOneByOrFail({ id: GUEST_USER_ID });
+    migratedGuest = await users
+      .createQueryBuilder('guest')
+      .addSelect('guest.passwordHash')
+      .where('guest.id = :id', { id: GUEST_USER_ID })
+      .getOneOrFail();
 
     const { id } = await createActor(api, ownerProfile);
     owner = { ...ownerProfile, id, role: UserRole.USER };
@@ -193,24 +211,91 @@ describe('AuthController (e2e)', () => {
     // Все токены получены до изменения состояния соответствующего аккаунта.
     inactive = await createActor(api, { username: 'inactive' });
     reactivated = await createActor(api, { username: 'reactivated' });
-    deleted = await createActor(api, { username: 'deleted' });
-    promoted = await createActor(api, { username: 'promoted' });
-    demoted = await createActor(api, {
-      username: 'demoted',
-      role: UserRole.ADMIN,
-    });
     await users.update([inactive.id, reactivated.id], { isActive: false });
     await users.update(reactivated.id, { isActive: true });
-    await users.delete(deleted.id);
-    await users.update(promoted.id, { role: UserRole.ADMIN });
-    await users.update(demoted.id, { role: UserRole.USER });
   });
 
   afterAll(async () => {
     await api?.close();
   });
 
+  it.each(['/auth/login', '/auth/register'])(
+    'POST %s отклоняет неподдерживаемый тип тела до проверки полей',
+    async (path) => {
+      await request(api.server)
+        .post(path)
+        .type('text')
+        .send('invalid')
+        .expect(415, {
+          status: 415,
+          message: 'Ожидается application/json',
+          violations: {},
+        });
+    },
+  );
+
   describe('POST /auth/register', () => {
+    it('не требует действующей сессии для регистрации', async () => {
+      const username = 'register_with_old_token';
+      const response = await register({ ...registration, username }).auth(
+        'invalid',
+        { type: 'bearer' },
+      );
+      await expectRegistration(response, {
+        username,
+        name: registration.name,
+        email: null,
+      });
+    });
+
+    it('откатывает создание аккаунта при ошибке выпуска JWT', async () => {
+      const identity = {
+        name: registration.name,
+        username: 'signup_signing',
+        email: 'signup_signing@test.dev',
+      };
+      const body = { ...identity, password: TEST_PASSWORD };
+      await withInvalidTokenLifetime(async () => {
+        await register(body).expect(500, serverError);
+      });
+
+      await login({
+        identifier: identity.username,
+        password: TEST_PASSWORD,
+      }).expect(401, unauthorized('Invalid credentials'));
+      await expectRegistration(await register(body), identity);
+    });
+
+    it('при отказе PostgreSQL на коммите не выдаёт сессию и освобождает логин и email', async () => {
+      const identity = {
+        name: registration.name,
+        username: 'signup_commit',
+        email: 'signup_commit@test.dev',
+      };
+      const body = { ...identity, password: TEST_PASSWORD };
+      await api.db.query(
+        'CREATE TABLE test_registration (id uuid PRIMARY KEY)',
+      );
+      try {
+        await api.db
+          .query(`ALTER TABLE "user" ADD CONSTRAINT test_registration_id
+          FOREIGN KEY ("id") REFERENCES test_registration (id)
+          DEFERRABLE INITIALLY DEFERRED NOT VALID`);
+        await register(body).expect(500, serverError);
+      } finally {
+        await api.db.query(
+          'ALTER TABLE "user" DROP CONSTRAINT IF EXISTS test_registration_id',
+        );
+        await api.db.query('DROP TABLE test_registration');
+      }
+
+      await login({
+        identifier: identity.email,
+        password: TEST_PASSWORD,
+      }).expect(401, unauthorized('Invalid credentials'));
+      await expectRegistration(await register(body), identity);
+    });
+
     it('выдаёт сессию USER и убирает пробелы по краям полей, сохраняя регистр', async () => {
       const response = await register({
         name: '  Анна Мария  ',
@@ -540,9 +625,10 @@ describe('AuthController (e2e)', () => {
       async ({ field, username, email, message }) => {
         const body = { ...registration, username, email };
         const responses = await Promise.all([register(body), register(body)]);
-        const [created, conflict] = responses.sort(
-          (a, b) => a.status - b.status,
-        );
+        const created = responses.find(({ status }) => status === 201);
+        const conflict = responses.find(({ status }) => status === 422);
+        if (!created || !conflict)
+          throw new Error('Ожидались ответы 201 и 422');
 
         expectViolations(conflict, { [field]: message });
         await expectRegistration(created, { name: body.name, username, email });
@@ -564,6 +650,27 @@ describe('AuthController (e2e)', () => {
   });
 
   describe('POST /auth/login', () => {
+    it('разрешает новый вход с просроченной сессией в заголовке', async () => {
+      const response = await login(credentials)
+        .auth(expiredToken(actors.user), { type: 'bearer' })
+        .expect(200);
+      await expectSession(response, owner);
+    });
+
+    it('отличает ошибку пароля от требования Bearer', async () => {
+      const response = await login({
+        ...credentials,
+        password: 'wrong-password',
+      }).expect(401, unauthorized('Invalid credentials'));
+      expect(response.headers).not.toHaveProperty('www-authenticate');
+    });
+
+    it('при ошибке выпуска JWT возвращает 500 без профиля и деталей сбоя', async () => {
+      await withInvalidTokenLifetime(async () => {
+        await login(credentials).expect(500, serverError);
+      });
+    });
+
     it.each([
       { field: 'username', identifier: '  CASE_login  ' },
       { field: 'email', identifier: '  case.LOGIN@test.dev  ' },
@@ -688,22 +795,37 @@ describe('AuthController (e2e)', () => {
   });
 
   describe('POST /auth/guest', () => {
+    it('при ошибке выпуска JWT возвращает 500 без данных гостя', async () => {
+      await withInvalidTokenLifetime(async () => {
+        await loginAsGuest().expect(500, serverError);
+      });
+    });
+
     it('без пароля выдаёт сессию общего гостевого аккаунта', async () => {
       const response = await loginAsGuest().expect(200);
 
       await expectSession(response, guest);
     });
 
-    it('игнорирует попытку выбрать чужой аккаунт в теле запроса', async () => {
+    it('позволяет гостевой вход при недействительном токене в заголовке', async () => {
       const response = await loginAsGuest()
+        .auth('invalid', { type: 'bearer' })
+        .expect(200);
+      await expectSession(response, guest);
+    });
+
+    it('отклоняет попытку выбрать чужой аккаунт в теле запроса', async () => {
+      await loginAsGuest()
         .send({
           id: actors.admin.id,
           username: actors.admin.username,
           role: UserRole.ADMIN,
         })
-        .expect(200);
-
-      await expectSession(response, guest);
+        .expect(422, {
+          status: 422,
+          message: 'Тело запроса не допускается',
+          violations: {},
+        });
     });
 
     it('не выдаёт новую сессию деактивированного гостя', async () => {
@@ -726,102 +848,98 @@ describe('AuthController (e2e)', () => {
     });
   });
 
-  describe('GET /auth/me', () => {
-    it.each(['guest', 'user', 'admin'] as const)(
-      'возвращает только поля собственного профиля для %s',
-      async (role) => {
-        const actor = actors[role];
-        const response = await me(actor.token).expect(200);
+  describe('OpenAPI входа и регистрации', () => {
+    let document: OpenAPIObject;
 
-        expect(response.body).toStrictEqual(profile(actor));
+    beforeAll(async () => {
+      const response = await request(api.server).get('/api-json').expect(200);
+      document = response.body as OpenAPIObject;
+    });
+
+    it.each([
+      {
+        path: '/auth/register',
+        body: 'RegisterDto',
+        success: 201,
+        errors: [400, 415, 422, 500],
+      },
+      {
+        path: '/auth/login',
+        body: 'LoginDto',
+        success: 200,
+        errors: [400, 401, 415, 422, 500],
+      },
+      {
+        path: '/auth/guest',
+        body: null,
+        success: 200,
+        errors: [400, 401, 422, 500],
+      },
+    ])(
+      'описывает публичный POST $path и ошибки ApiErrorDto',
+      ({ path, body, success, errors }) => {
+        const operation = document.paths[path]?.post;
+        expect(operation).not.toHaveProperty('security');
+        if (body) {
+          expect(operation?.requestBody).toMatchObject({
+            required: true,
+            content: {
+              'application/json': {
+                schema: { $ref: `#/components/schemas/${body}` },
+              },
+            },
+          });
+        } else {
+          expect(operation).not.toHaveProperty('requestBody');
+        }
+        expect(operation?.responses[success]).toMatchObject({
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/AuthResponseDto' },
+            },
+          },
+        });
+        for (const status of errors) {
+          expect(operation?.responses[status]).toMatchObject({
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/ApiErrorDto' },
+              },
+            },
+          });
+        }
       },
     );
 
-    it('показывает роль ADMIN по токену, выданному до повышения', async () => {
-      const response = await me(promoted.token).expect(200);
-
-      expect(response.body).toStrictEqual(
-        profile({ ...promoted, role: UserRole.ADMIN }),
-      );
+    it('различает обязательные поля, отсутствие и null в данных для регистрации', () => {
+      expect(document.components?.schemas?.RegisterDto).toMatchObject({
+        required: ['name', 'password'],
+        properties: {
+          name: { type: 'string' },
+          password: { type: 'string', minLength: 6 },
+          username: { type: 'string', nullable: true },
+          email: { type: 'string', nullable: true },
+        },
+      });
     });
 
-    it('показывает роль USER по токену, выданному до понижения', async () => {
-      const response = await me(demoted.token).expect(200);
-
-      expect(response.body).toStrictEqual(
-        profile({ ...demoted, role: UserRole.USER }),
-      );
+    it('требует идентификатор и пароль для входа', () => {
+      expect(document.components?.schemas?.LoginDto).toMatchObject({
+        required: ['identifier', 'password'],
+        properties: {
+          identifier: { type: 'string' },
+          password: { type: 'string', minLength: 6 },
+        },
+      });
     });
 
-    it('требует токен при отсутствии заголовка Authorization', async () => {
-      await request(api.server)
-        .get('/auth/me')
-        .expect(401, unauthorized('Authorization token required'));
-    });
-
-    it('не принимает токен из cookie вместо заголовка Authorization', async () => {
-      await request(api.server)
-        .get('/auth/me')
-        .set('Cookie', `watched.auth.token=${actors.user.token}`)
-        .expect(401, unauthorized('Authorization token required'));
-    });
-
-    it('не принимает Basic вместо Bearer', async () => {
-      await request(api.server)
-        .get('/auth/me')
-        .auth(credentials.identifier, credentials.password)
-        .expect(401, unauthorized('Authorization token required'));
-    });
-
-    it('отклоняет пустой Bearer', async () => {
-      await me('').expect(401, unauthorized('Authorization token required'));
-    });
-
-    it('отклоняет некорректный JWT', async () => {
-      await me('invalid-token').expect(401, unauthorized('Invalid token'));
-    });
-
-    it('отклоняет токен с изменённой подписью', async () => {
-      await me(`${actors.user.token}x`).expect(
-        401,
-        unauthorized('Invalid token'),
-      );
-    });
-
-    it('отклоняет просроченный токен', async () => {
-      await me(expiredToken(actors.user)).expect(
-        401,
-        unauthorized('Token expired'),
-      );
-    });
-
-    it('отклоняет подписанный токен с неверным UUID пользователя', async () => {
-      await me(tokenWithInvalidUserId()).expect(
-        401,
-        unauthorized('Invalid token'),
-      );
-    });
-
-    it('отклоняет токен удалённого пользователя', async () => {
-      await me(deleted.token).expect(
-        401,
-        unauthorized('User not found or inactive'),
-      );
-    });
-
-    it('отклоняет токен, выданный пользователю до деактивации', async () => {
-      await me(inactive.token).expect(
-        401,
-        unauthorized('User not found or inactive'),
-      );
-    });
-
-    it('отклоняет токен, выданный гостю до деактивации', async () => {
-      await withInactiveGuest(async () => {
-        await me(actors.guest.token).expect(
-          401,
-          unauthorized('User not found or inactive'),
-        );
+    it('для каждой сессии возвращает токен и профиль из GET /auth/me', () => {
+      expect(document.components?.schemas?.AuthResponseDto).toMatchObject({
+        required: ['token', 'user'],
+        properties: {
+          token: { type: 'string' },
+          user: { allOf: [{ $ref: '#/components/schemas/AuthUserDto' }] },
+        },
       });
     });
   });

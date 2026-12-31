@@ -1,3 +1,4 @@
+import type { OpenAPIObject } from '@nestjs/swagger';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { Book } from '../../src/books/entities/book.entity';
@@ -67,7 +68,11 @@ function error(
 }
 
 function invalid(violations: Record<string, string>) {
-  return error(422, Object.values(violations)[0], violations);
+  const [message] = Object.values(violations);
+  if (message === undefined) {
+    throw new Error('Expected at least one field violation');
+  }
+  return error(422, message, violations);
 }
 
 function unexpectedField(field: string) {
@@ -181,6 +186,8 @@ describe('UsersController (e2e)', () => {
   const byId = prepareProfile('delete_by_uuid');
   const byLogin = prepareProfile('delete_by_name', { isActive: false });
   const withCatalog = prepareProfile('delete_with_catalog');
+  const rollbackCommit = prepareProfile('delete_commit_failure');
+  const rollbackWrite = prepareProfile('delete_write_failure');
   const survivor = prepareProfile('surviving_owner');
 
   const kinds = ['books', 'movies', 'series', 'games'] as const;
@@ -190,39 +197,56 @@ describe('UsersController (e2e)', () => {
   >;
 
   async function addEntries(userId: string, catalog: Catalog) {
-    await api.db
-      .getRepository(UserBook)
-      .save(
-        catalog.books.map(({ id }) => ({ userId, bookId: id, rating: 80 })),
-      );
-    await api.db
-      .getRepository(UserMovie)
-      .save(
-        catalog.movies.map(({ id }) => ({ userId, movieId: id, rating: 70 })),
-      );
-    await api.db
-      .getRepository(UserSeries)
-      .save(
-        catalog.series.map(({ id }) => ({ userId, seriesId: id, rating: 60 })),
-      );
-    await api.db
-      .getRepository(UserGame)
-      .save(
-        catalog.games.map(({ id }) => ({ userId, gameId: id, rating: 50 })),
-      );
+    await api.db.getRepository(UserBook).save(
+      catalog.books.map(({ id }) => ({
+        userId,
+        bookId: id,
+        rating: 0,
+        comment: `Книга ${userId}`,
+      })),
+    );
+    await api.db.getRepository(UserMovie).save(
+      catalog.movies.map(({ id }) => ({
+        userId,
+        movieId: id,
+        rating: 70,
+        comment: `Фильм ${userId}`,
+      })),
+    );
+    await api.db.getRepository(UserSeries).save(
+      catalog.series.map(({ id }) => ({
+        userId,
+        seriesId: id,
+        rating: 60,
+        comment: `Сериал ${userId}`,
+      })),
+    );
+    await api.db.getRepository(UserGame).save(
+      catalog.games.map(({ id }) => ({
+        userId,
+        gameId: id,
+        rating: 50,
+        comment: `Игра ${userId}`,
+      })),
+    );
   }
 
   async function prepareLists(userId: string, counts = fullSummary) {
-    const titles = (kind: keyof Catalog) =>
+    const cards = (kind: keyof Catalog) =>
       Array.from({ length: counts[kind] }, (_, index) => ({
+        id: randomUUID(),
         title: `${kind} ${userId} ${index}`,
       }));
     const catalog: Catalog = {
-      books: await api.db.getRepository(Book).save(titles('books')),
-      movies: await api.db.getRepository(Movie).save(titles('movies')),
-      series: await api.db.getRepository(Series).save(titles('series')),
-      games: await api.db.getRepository(Game).save(titles('games')),
+      books: cards('books'),
+      movies: cards('movies'),
+      series: cards('series'),
+      games: cards('games'),
     };
+    await api.db.getRepository(Book).save(catalog.books);
+    await api.db.getRepository(Movie).save(catalog.movies);
+    await api.db.getRepository(Series).save(catalog.series);
+    await api.db.getRepository(Game).save(catalog.games);
     await addEntries(userId, catalog);
     return catalog;
   }
@@ -267,6 +291,7 @@ describe('UsersController (e2e)', () => {
       changing: await createActor(api, { username: 'live_changes' }),
       demoted: await admin('private_demotion'),
       formerAdmin: await admin('inactive_demotion'),
+      formerManager: await admin('management_demotion'),
       self: await admin('self_demotion'),
     };
   }
@@ -278,6 +303,8 @@ describe('UsersController (e2e)', () => {
     await prepareLists(protectedUser.id);
     await prepareLists(byId.id);
     await prepareLists(byLogin.id);
+    await prepareLists(rollbackCommit.id);
+    await prepareLists(rollbackWrite.id);
     const catalog = await prepareLists(withCatalog.id, {
       books: 2,
       movies: 2,
@@ -397,17 +424,262 @@ describe('UsersController (e2e)', () => {
     expect(await read(original.id)).toStrictEqual(response.body);
   }
 
+  function checksUpdateRollback(
+    username: string,
+    send: (id: string) => request.Test,
+  ) {
+    const target = prepareProfile(username);
+    it('сохраняет прежний профиль при отказе PostgreSQL на коммите', async () => {
+      // Прежние строки остаются допустимыми, новое updatedAt отклоняется на COMMIT.
+      await api.db.query(
+        'CREATE TABLE test_update (stamp timestamp PRIMARY KEY)',
+      );
+      try {
+        await api.db.query(`ALTER TABLE "user" ADD CONSTRAINT test_update_stamp
+          FOREIGN KEY ("updatedAt") REFERENCES test_update (stamp)
+          DEFERRABLE INITIALLY DEFERRED NOT VALID`);
+        await send(target.id).expect(500, error(500, 'Internal server error'));
+        await profile(target.id).expect(200, target);
+      } finally {
+        await api.db.query(
+          'ALTER TABLE "user" DROP CONSTRAINT IF EXISTS test_update_stamp',
+        );
+        await api.db.query('DROP TABLE test_update');
+      }
+      await send(target.id).expect(200);
+    });
+  }
+
   function requiresSession(send: () => request.Test) {
     it('возвращает 401 без токена', async () => {
-      await send().expect(401, noToken);
+      await send().expect('WWW-Authenticate', 'Bearer').expect(401, noToken);
     });
 
     it('возвращает 401 с истёкшим токеном администратора', async () => {
       await send()
         .auth(expiredToken(actors.admin), { type: 'bearer' })
+        .expect('WWW-Authenticate', 'Bearer')
         .expect(401, error(401, 'Token expired'));
     });
   }
+
+  describe('OpenAPI пользователей', () => {
+    let document: OpenAPIObject;
+    const userRef = { $ref: '#/components/schemas/UserDto' };
+    const summaryRef = { $ref: '#/components/schemas/UserDeletionSummaryDto' };
+    const errorRef = { $ref: '#/components/schemas/ApiErrorDto' };
+    const roles = ['ADMIN', 'USER', 'GUEST'];
+    const identifierPath = '/users/{identifier}';
+
+    beforeAll(async () => {
+      const response = await request(api.server).get('/api-json').expect(200);
+      document = response.body as OpenAPIObject;
+    });
+
+    it('описывает ровно семь операций без регистрации в Users', () => {
+      const operations = Object.entries(document.paths)
+        .filter(([path]) => path === '/users' || path.startsWith('/users/'))
+        .flatMap(([path, item]) =>
+          Object.keys(item ?? {}).map((method) => `${method} ${path}`),
+        );
+      expect(operations.sort()).toStrictEqual([
+        'delete /users/{identifier}',
+        'get /users',
+        'get /users/{identifier}',
+        'get /users/{identifier}/deletion-summary',
+        'patch /users/{identifier}',
+        'patch /users/{identifier}/deactivate',
+        'patch /users/{identifier}/role',
+      ]);
+    });
+
+    it('описывает необязательные параметры списка с точными типами', () => {
+      expect(document.paths['/users']?.get?.parameters).toMatchObject([
+        {
+          name: 'search',
+          in: 'query',
+          required: false,
+          schema: { type: 'string', pattern: '\\S' },
+        },
+        {
+          name: 'role',
+          in: 'query',
+          required: false,
+          schema: { type: 'string', enum: roles },
+        },
+        {
+          name: 'isActive',
+          in: 'query',
+          required: false,
+          schema: { type: 'boolean' },
+        },
+      ]);
+    });
+
+    it('требует все поля профиля кроме email и не раскрывает хеш', () => {
+      const schema = document.components?.schemas?.UserDto;
+      expect(schema).toMatchObject({
+        required: [
+          'id',
+          'name',
+          'username',
+          'role',
+          'isActive',
+          'createdAt',
+          'updatedAt',
+        ],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          name: { type: 'string' },
+          username: { type: 'string', nullable: true },
+          email: { type: 'string', nullable: true },
+          role: { type: 'string', enum: roles },
+          isActive: { type: 'boolean' },
+          createdAt: { type: 'string', format: 'date-time' },
+          updatedAt: { type: 'string', format: 'date-time' },
+        },
+      });
+      expect(schema).not.toHaveProperty('properties.passwordHash');
+      expect(schema).not.toHaveProperty('properties.password');
+    });
+
+    it('различает пропуск и null в PATCH и отделяет изменение роли', () => {
+      const patch = document.components?.schemas?.UpdateUserDto;
+      expect(patch).not.toHaveProperty('required');
+      expect(patch).toMatchObject({
+        properties: {
+          name: { type: 'string', minLength: 1, maxLength: 255 },
+          username: {
+            type: 'string',
+            nullable: true,
+            minLength: 1,
+            maxLength: 50,
+            pattern: '^[A-Za-z0-9_]+$',
+          },
+          email: { type: 'string', nullable: true, format: 'email' },
+        },
+      });
+      expect(patch).not.toHaveProperty('properties.name.nullable', true);
+      expect(patch).not.toHaveProperty('properties.role');
+      expect(patch).not.toHaveProperty('properties.isActive');
+      expect(patch).not.toHaveProperty('properties.passwordHash');
+      const changeRole = document.components?.schemas?.ChangeUserRoleDto;
+      expect(changeRole).toMatchObject({
+        required: ['role'],
+        properties: { role: { type: 'string', enum: roles } },
+      });
+      expect(changeRole).not.toHaveProperty('properties.role.nullable', true);
+    });
+
+    it('описывает четыре обязательных неотрицательных целых счётчика', () => {
+      const schema = document.components?.schemas?.UserDeletionSummaryDto;
+      expect(schema).toHaveProperty('required', kinds);
+      for (const kind of kinds) {
+        expect(schema).toHaveProperty(
+          `properties.${kind}`,
+          expect.objectContaining({ type: 'integer', minimum: 0 }),
+        );
+      }
+    });
+
+    it.each([
+      {
+        method: 'get',
+        path: '/users',
+        schema: { type: 'array', items: userRef },
+        body: null,
+        errors: [422],
+      },
+      {
+        method: 'get',
+        path: identifierPath,
+        schema: userRef,
+        body: null,
+        errors: [404],
+      },
+      {
+        method: 'patch',
+        path: identifierPath,
+        schema: userRef,
+        body: 'UpdateUserDto',
+        errors: [400, 403, 404, 409, 415, 422],
+      },
+      {
+        method: 'patch',
+        path: `${identifierPath}/role`,
+        schema: userRef,
+        body: 'ChangeUserRoleDto',
+        errors: [400, 403, 404, 409, 415, 422],
+      },
+      {
+        method: 'patch',
+        path: `${identifierPath}/deactivate`,
+        schema: userRef,
+        body: null,
+        errors: [400, 403, 404, 409, 422],
+      },
+      {
+        method: 'get',
+        path: `${identifierPath}/deletion-summary`,
+        schema: summaryRef,
+        body: null,
+        errors: [403, 404, 409],
+      },
+      {
+        method: 'delete',
+        path: identifierPath,
+        schema: null,
+        body: null,
+        errors: [403, 404, 409],
+      },
+    ] as const)(
+      'описывает Bearer, вход и ответы $method $path',
+      ({ method, path, schema, body, errors }) => {
+        const operation = document.paths[path]?.[method];
+        expect(operation?.security).toEqual([{ bearer: [] }]);
+        if (path !== '/users') {
+          expect(operation?.parameters).toMatchObject([
+            {
+              name: 'identifier',
+              required: true,
+              in: 'path',
+              schema: { type: 'string' },
+            },
+          ]);
+        }
+        if (body) {
+          expect(operation?.requestBody).toStrictEqual({
+            required: true,
+            content: {
+              'application/json': {
+                schema: { $ref: `#/components/schemas/${body}` },
+              },
+            },
+          });
+        } else {
+          expect(operation?.requestBody).toBeUndefined();
+        }
+        const responses = operation?.responses;
+        const success = schema ? 200 : 204;
+        expect(Object.keys(responses ?? {}).sort()).toEqual(
+          [success, 401, ...errors, 500].map(String).sort(),
+        );
+        if (schema) {
+          expect(responses?.[200]).toHaveProperty('content', {
+            'application/json': { schema },
+          });
+        } else {
+          expect(responses?.[204]).not.toHaveProperty('content');
+        }
+        expect(responses?.[401]).toHaveProperty('headers.WWW-Authenticate');
+        for (const code of [401, ...errors, 500]) {
+          expect(responses?.[code]).toHaveProperty('content', {
+            'application/json': { schema: errorRef },
+          });
+        }
+      },
+    );
+  });
 
   describe('GET /users/:identifier', () => {
     const numeric = prepareProfile('12345');
@@ -447,6 +719,12 @@ describe('UsersController (e2e)', () => {
         200,
       );
       expect(response.body).toStrictEqual(ownProfile(personalGuest));
+    });
+
+    it('не открывает чужой email по параметрам доступа из запроса', async () => {
+      await profile(active.id, actors.user)
+        .query({ actorId: active.id, readScope: 'all' })
+        .expect(200, publicProfile(active));
     });
 
     it('возвращает общий гостевой профиль по логину guest', async () => {
@@ -608,7 +886,6 @@ describe('UsersController (e2e)', () => {
       { filter: { isActive: false }, expected: [inactive] },
       { filter: { role: UserRole.USER, isActive: true }, expected: [active] },
       { filter: { role: UserRole.ADMIN, isActive: false }, expected: [] },
-      { filter: { role: 'UNKNOWN' }, expected: [] },
     ])(
       'применяет фильтр $filter администратора вместе с поиском',
       async ({ filter, expected }) => {
@@ -685,12 +962,82 @@ describe('UsersController (e2e)', () => {
       });
     }
 
+    const sameDate = [
+      prepareProfile('ordered_one', { name: 'Sort_Ties' }),
+      prepareProfile('ordered_two', { name: 'Sort_Ties' }),
+    ];
+
+    it('при одинаковой дате создания упорядочивает профили по ID', async () => {
+      await list(actors.admin, { search: 'sort_ties' }).expect(
+        200,
+        sameDate.toSorted((a, b) => a.id.localeCompare(b.id)),
+      );
+    });
+
+    it.each(['%', 'north_ate'])(
+      'ищет подстроку %j буквально',
+      async (search) => {
+        await list(actors.admin, { search }).expect(200, []);
+      },
+    );
+
+    it.each<{
+      query: Record<string, string | string[]>;
+      violations: Record<string, string>;
+    }>([
+      {
+        query: { search: '   ' },
+        violations: { search: 'Строка поиска не может быть пустой' },
+      },
+      {
+        query: { search: ['a', 'b'] },
+        violations: { search: 'search must be a string' },
+      },
+      {
+        query: { role: ['ADMIN', 'USER'] },
+        violations: {
+          role: 'role must be one of the following values: ADMIN, USER, GUEST',
+        },
+      },
+      {
+        query: { role: 'UNKNOWN' },
+        violations: {
+          role: 'role must be one of the following values: ADMIN, USER, GUEST',
+        },
+      },
+      {
+        query: { isActive: ['false', 'true'] },
+        violations: {
+          isActive: 'Validation failed (boolean string is expected)',
+        },
+      },
+      {
+        query: { email: 'mail', q: 'a' },
+        violations: {
+          email: 'property email should not exist',
+          q: 'property q should not exist',
+        },
+      },
+    ])(
+      'отклоняет неверные или повторные параметры $query',
+      async ({ query, violations }) => {
+        await request(api.server)
+          .get('/users')
+          .auth(actors.admin.token, { type: 'bearer' })
+          .query(query)
+          .expect(422, invalid(violations));
+      },
+    );
+
     it('проверяет наличие токена до разбора isActive', async () => {
       await request(api.server).get('/users?isActive=bad').expect(401, noToken);
     });
   });
 
   describe('PATCH /users/:identifier', () => {
+    checksUpdateRollback('profile_commit_failure', (id) =>
+      edit(id, { name: 'Новое имя' }),
+    );
     const unauthorized = prepareProfile('edit_unauthorized');
     const invalidStored = prepareProfile('old-username');
     const recipient = prepareProfile('login_recipient');
@@ -711,6 +1058,124 @@ describe('UsersController (e2e)', () => {
         .patch(`/users/${unauthorized.id}`)
         .send({ name: 'Без входа' }),
     );
+
+    it.each([
+      prepareProfile('guest_denied_active'),
+      prepareProfile('guest_denied_inactive', { isActive: false }),
+    ])(
+      'отказывает гостю до валидации полей профиля $username',
+      async (target) => {
+        await edit(target.id, { role: UserRole.ADMIN }, actors.guest).expect(
+          403,
+          cannotEdit,
+        );
+        await profile(target.id).expect(200, target);
+      },
+    );
+
+    it.each(missing)(
+      'отказывает гостю до поиска профиля %s',
+      async (identifier) => {
+        await edit(identifier, { name: 'Подмена' }, actors.guest).expect(
+          403,
+          cannotEdit,
+        );
+      },
+    );
+
+    it.each([
+      {
+        role: 'guest',
+        target: prepareProfile('multipart_guest'),
+        expected: cannotEdit,
+      },
+      {
+        role: 'user',
+        target: prepareProfile('multipart_user'),
+        expected: error(415, 'Ожидается application/json'),
+      },
+      {
+        role: 'admin',
+        target: prepareProfile('multipart_admin'),
+        expected: error(415, 'Ожидается application/json'),
+      },
+    ] as const)(
+      'проверяет допуск $role до типа тела профиля',
+      async ({ role, target, expected }) => {
+        await request(api.server)
+          .patch(`/users/${target.id}`)
+          .auth(actors[role].token, { type: 'bearer' })
+          .field('name', 'Новое имя')
+          .expect(expected.status, expected);
+        await profile(target.id).expect(200, target);
+      },
+    );
+
+    const arrayTarget = prepareProfile('array_target');
+    it('отклоняет массив вместо объекта PATCH', async () => {
+      await edit(arrayTarget.id, []).expect(422);
+      await profile(arrayTarget.id).expect(200, arrayTarget);
+    });
+
+    const invalidJson = prepareProfile('invalid_json');
+    it('возвращает 400 при ошибке разбора JSON без изменения профиля', async () => {
+      const response = await request(api.server)
+        .patch(`/users/${invalidJson.id}`)
+        .auth(actors.admin.token, { type: 'bearer' })
+        .type('json')
+        .send('{"name":')
+        .expect(400);
+      expect(response.body).toStrictEqual({
+        status: 400,
+        message: expect.stringMatching(/\S/) as unknown,
+        violations: {},
+      });
+      await profile(invalidJson.id).expect(200, invalidJson);
+    });
+
+    const forgedAccess = prepareProfile('edit_forged_access');
+    it('отклоняет попытку передать права редактирования в теле PATCH', async () => {
+      await edit(
+        forgedAccess.id,
+        {
+          name: 'Подмена',
+          editScope: 'any',
+          usersAccess: { actorId: forgedAccess.id, editScope: 'any' },
+        },
+        actors.user,
+      ).expect(
+        422,
+        invalid({
+          editScope: 'property editScope should not exist',
+          usersAccess: 'property usersAccess should not exist',
+        }),
+      );
+      await profile(forgedAccess.id).expect(200, forgedAccess);
+    });
+
+    const forgedOwner = prepareProfile('edit_forged_owner');
+    it('не разрешает редактировать чужой профиль по правам из строки запроса', async () => {
+      await edit(forgedOwner.username, { name: 'Подмена' }, actors.user)
+        .query({ actorId: forgedOwner.id, editScope: 'any' })
+        .expect(403, cannotEdit);
+      await profile(forgedOwner.id).expect(200, forgedOwner);
+    });
+
+    const forbiddenFields = prepareProfile('forbidden_fields');
+    it('отклоняет два служебных поля без частичного изменения профиля', async () => {
+      await edit(forbiddenFields.id, {
+        name: 'Подмена',
+        passwordHash: 'secret',
+        role: UserRole.GUEST,
+      }).expect(
+        422,
+        invalid({
+          passwordHash: 'property passwordHash should not exist',
+          role: 'property role should not exist',
+        }),
+      );
+      await profile(forbiddenFields.id).expect(200, forbiddenFields);
+    });
 
     it('отказывает без сессии до проверки тела и сохраняет профиль', async () => {
       await request(api.server)
@@ -787,12 +1252,15 @@ describe('UsersController (e2e)', () => {
           await profile(active.id).expect(200, active);
         });
 
-        it(`возвращает ${role} 404 при изменении неактивного профиля по ${by}`, async () => {
+        it(`скрывает неактивный профиль при попытке изменения от ${role} по ${by}`, async () => {
           await edit(
             identify(inactive, by),
             { name: 'Чужое имя' },
             actors[role],
-          ).expect(404, notFound);
+          ).expect(
+            role === 'guest' ? 403 : 404,
+            role === 'guest' ? cannotEdit : notFound,
+          );
           await profile(inactive.id).expect(200, inactive);
         });
       }
@@ -831,7 +1299,7 @@ describe('UsersController (e2e)', () => {
       await profile(otherAdmin.id).expect(200, otherAdmin);
     });
 
-    for (const role of viewers) {
+    for (const role of ['user', 'admin'] as const) {
       it.each(missing)(
         `возвращает ${role} 404 при изменении отсутствующего профиля %s`,
         async (id) => {
@@ -1008,7 +1476,7 @@ describe('UsersController (e2e)', () => {
       await expectSaved(response, before, { email: 'Patched.Email@Test.dev' });
     });
 
-    it('очищает почту владельца при передаче пробелов', async () => {
+    it('отклоняет почту из пробелов без удаления адреса владельца', async () => {
       const { blankEmailOwner } = editors;
       const before = await read(blankEmailOwner.id);
       const response = await edit(
@@ -1016,18 +1484,14 @@ describe('UsersController (e2e)', () => {
         { email: '   ' },
         blankEmailOwner,
       );
-      await expectSaved(response, before, { email: null });
+      expect(response.status).toBe(422);
+      expect(response.body).toStrictEqual(invalid({ email: emailFormat }));
+      await profile(blankEmailOwner.id).expect(200, before);
     });
 
     it.each([
       { target: prepareProfile('clear_login'), field: 'username', value: null },
-      {
-        target: prepareProfile('clear_blank_login'),
-        field: 'username',
-        value: '  ',
-      },
       { target: prepareProfile('clear_mail'), field: 'email', value: null },
-      { target: prepareProfile('clear_blank_mail'), field: 'email', value: '' },
     ])(
       'очищает только $field при значении $value',
       async ({ target, field, value }) => {
@@ -1060,9 +1524,39 @@ describe('UsersController (e2e)', () => {
       await profile(withoutLogin.id).expect(200, withoutLogin);
     });
 
+    it.each([
+      {
+        target: prepareProfile('blank_username'),
+        field: 'username',
+        value: '  ',
+        message: usernameFormat,
+      },
+      {
+        target: prepareProfile('empty_username'),
+        field: 'username',
+        value: '',
+        message: usernameFormat,
+      },
+      {
+        target: prepareProfile('empty_email'),
+        field: 'email',
+        value: '',
+        message: emailFormat,
+      },
+    ])(
+      'не очищает $field пустой строкой $value',
+      async ({ target, field, value, message }) => {
+        await edit(target.id, { [field]: value }).expect(
+          422,
+          invalid({ [field]: message }),
+        );
+        await profile(target.id).expect(200, target);
+      },
+    );
+
     it('не удаляет последний логин владельца без почты', async () => {
       const before = await read(noEmail.id);
-      await edit(noEmail.id, { username: '' }, noEmail).expect(
+      await edit(noEmail.id, { username: null }, noEmail).expect(
         422,
         noIdentifier,
       );
@@ -1073,17 +1567,23 @@ describe('UsersController (e2e)', () => {
       const byOwner = editor === 'владелец';
 
       it.each([
-        { username: null, email: null },
-        { username: null, email: '  ' },
-        { username: ' ', email: '' },
+        { body: { username: null, email: null }, expected: noIdentifier },
+        {
+          body: { username: null, email: '  ' },
+          expected: invalid({ email: emailFormat }),
+        },
+        {
+          body: { username: ' ', email: '' },
+          expected: invalid({ username: usernameFormat, email: emailFormat }),
+        },
       ])(
-        `сохраняет оба идентификатора, если ${editor} очищает их через %j`,
-        async (body) => {
+        `сохраняет оба идентификатора, если ${editor} пытается очистить их через $body`,
+        async ({ body, expected }) => {
           const { owner } = editors;
           const before = await read(owner.id);
           await edit(owner.id, body, byOwner ? owner : actors.admin).expect(
             422,
-            noIdentifier,
+            expected,
           );
           await profile(owner.id).expect(200, before);
         },
@@ -1311,16 +1811,22 @@ describe('UsersController (e2e)', () => {
       );
     });
 
+    function orderByStatus<T extends { response: request.Response }>(
+      pair: [T, T],
+    ): [T, T] {
+      return pair.sort((a, b) => a.response.status - b.response.status);
+    }
+
     it('сохраняет один идентификатор при одновременной очистке логина и почты', async () => {
       const target = parallelIdentifiers;
       const [username, email] = await Promise.all([
         edit(target.id, { username: null }),
         edit(target.id, { email: null }),
       ]);
-      const [saved, rejected] = [
+      const [saved, rejected] = orderByStatus([
         { response: username, changes: { username: null } },
         { response: email, changes: { email: null } },
-      ].sort((a, b) => a.response.status - b.response.status);
+      ]);
 
       expect(rejected.response.status).toBe(422);
       expect(rejected.response.body).toStrictEqual(noIdentifier);
@@ -1345,10 +1851,10 @@ describe('UsersController (e2e)', () => {
           edit(claimant.id, ownerChange, claimant),
           edit(other.id, adminChange),
         ]);
-        const [saved, rejected] = [
+        const [saved, rejected] = orderByStatus([
           { response: own, before: ownerBefore, changes: ownerChange },
           { response: admin, before: other, changes: adminChange },
-        ].sort((a, b) => a.response.status - b.response.status);
+        ]);
 
         expect(rejected.response.status).toBe(422);
         expect(rejected.response.body).toStrictEqual(
@@ -1451,6 +1957,9 @@ describe('UsersController (e2e)', () => {
   }
 
   describe('PATCH /users/:identifier/role', () => {
+    checksUpdateRollback('role_commit_failure', (id) =>
+      changeRole(id, UserRole.ADMIN),
+    );
     const roleTarget = prepareProfile('role_target');
     const invalidRole = invalid({
       role: 'role must be one of the following values: ADMIN, USER, GUEST',
@@ -1496,6 +2005,22 @@ describe('UsersController (e2e)', () => {
       },
     );
 
+    it.each([
+      { role: 'guest', expected: adminRequired },
+      { role: 'user', expected: adminRequired },
+      { role: 'admin', expected: error(415, 'Ожидается application/json') },
+    ] as const)(
+      'проверяет допуск $role до типа тела смены роли',
+      async ({ role, expected }) => {
+        await request(api.server)
+          .patch(`/users/${roleTarget.id}/role`)
+          .auth(actors[role].token, { type: 'bearer' })
+          .field('role', UserRole.ADMIN)
+          .expect(expected.status, expected);
+        await profile(roleTarget.id).expect(200, roleTarget);
+      },
+    );
+
     it('сохраняет updatedAt при повторной установке той же роли', async () => {
       await changeRole(roleTarget.id, roleTarget.role).expect(200, roleTarget);
       await profile(roleTarget.id).expect(200, roleTarget);
@@ -1537,14 +2062,17 @@ describe('UsersController (e2e)', () => {
       await profile(roleTarget.id).expect(200, roleTarget);
     });
 
-    it('проверяет тело запроса авторизованного пользователя до его прав на смену роли', async () => {
-      await request(api.server)
-        .patch(`/users/${roleTarget.id}/role`)
-        .auth(actors.user.token, { type: 'bearer' })
-        .send({ role: 'UNKNOWN' })
-        .expect(422, invalidRole);
-      await profile(roleTarget.id).expect(200, roleTarget);
-    });
+    it.each(readers)(
+      'проверяет права %s на смену роли до валидации полей',
+      async (role) => {
+        await request(api.server)
+          .patch(`/users/${roleTarget.id}/role`)
+          .auth(actors[role].token, { type: 'bearer' })
+          .send({ role: 'UNKNOWN' })
+          .expect(403, adminRequired);
+        await profile(roleTarget.id).expect(200, roleTarget);
+      },
+    );
 
     it('сохраняет прежнюю роль при некорректном логине', async () => {
       await changeRole(invalidStored.id, UserRole.GUEST).expect(
@@ -1616,6 +2144,18 @@ describe('UsersController (e2e)', () => {
       }).expect(200, []);
     });
 
+    const managed = prepareProfile('management_target');
+    it('закрывает удаление сразу после понижения администратора с прежним токеном', async () => {
+      const { formerManager } = roleActors;
+      await summary(managed.id, formerManager).expect(200, emptySummary);
+      await changeRole(formerManager.id, UserRole.USER).expect(200);
+      await summary(managed.id, formerManager).expect(403, adminRequired);
+      await remove(managed.id, formerManager)
+        .query({ canManageAccounts: true })
+        .expect(403, adminRequired);
+      await profile(managed.id).expect(200, managed);
+    });
+
     it('разрешает администратору понизить себя и сразу отказывает в обратном повышении', async () => {
       const { self } = roleActors;
       const before = await read(self.id);
@@ -1637,6 +2177,7 @@ describe('UsersController (e2e)', () => {
   });
 
   describe('PATCH /users/:identifier/deactivate', () => {
+    checksUpdateRollback('deactivate_commit_failure', (id) => deactivate(id));
     const target = prepareProfile('deactivation');
     const invalidStored = prepareProfile('legacy-inactive');
     const fixed = prepareProfile('fix-deactivation');
@@ -1658,6 +2199,29 @@ describe('UsersController (e2e)', () => {
         });
       },
     );
+
+    it.each([
+      { role: 'guest', expected: adminRequired },
+      { role: 'user', expected: adminRequired },
+      { role: 'admin', expected: error(422, 'Тело запроса не допускается') },
+    ] as const)(
+      'отклоняет тело при деактивации от $role после проверки прав',
+      async ({ role, expected }) => {
+        await deactivate(target.id, actors[role])
+          .send({ isActive: true })
+          .expect(expected.status, expected);
+        await profile(target.id).expect(200, target);
+      },
+    );
+
+    it('запрещает администратору деактивировать себя по UUID в верхнем регистре', async () => {
+      const before = await read(actors.admin.id);
+      await deactivate(actors.admin.id.toUpperCase()).expect(
+        409,
+        error(409, 'Cannot deactivate self'),
+      );
+      await profile(actors.admin.id).expect(200, before);
+    });
 
     it('повторно деактивирует неактивный профиль без изменения updatedAt', async () => {
       await deactivate(alreadyDisabled.id).expect(200, alreadyDisabled);
@@ -1843,8 +2407,9 @@ describe('UsersController (e2e)', () => {
       },
     );
 
-    it('удаляет личный аккаунт с ролью GUEST с пустым ответом 200', async () => {
-      await remove(visitor.id).expect(200, '');
+    it('удаляет личный аккаунт с ролью GUEST с пустым ответом 204', async () => {
+      const response = await remove(visitor.id).expect(204, '');
+      expect(response.headers).not.toHaveProperty('content-type');
       await profile(visitor.id).expect(404, notFound);
     });
 
@@ -1860,28 +2425,47 @@ describe('UsersController (e2e)', () => {
           expect(response.body).toHaveLength(fullSummary[kind]);
         }
 
-        await remove(identify(user, by)).expect(200, '');
+        await remove(identify(user, by)).expect(204, '');
 
         await profile(user.id).expect(404, notFound);
         for (const kind of kinds) {
-          await entries(user.id, kind).expect(200, []);
+          await entries(user.id, kind).expect(404, notFound);
+        }
+
+        // Без владельца ответ 404 скрывает даже оставшиеся записи. Проверяем
+        // отсутствие записей через HTTP после восстановления только аккаунта.
+        const users = api.db.getRepository(User);
+        await users.insert({
+          id: user.id,
+          name: user.name,
+          username: user.username,
+          email: user.email,
+          passwordHash: '!',
+        });
+        try {
+          for (const kind of kinds) {
+            await entries(user.id, kind).expect(200, []);
+          }
+        } finally {
+          await users.delete(user.id);
         }
       },
     );
 
     it('сохраняет записи другого владельца и все связанные карточки каталога', async () => {
       const before = await Promise.all(
-        kinds.map((kind) => entries(survivor.id, kind).expect(200)),
+        kinds.map(async (kind) => {
+          const response = await entries(survivor.id, kind).expect(200);
+          expect(response.body).toHaveLength(1);
+          return { kind, response };
+        }),
       );
-      for (const response of before) {
-        expect(response.body).toHaveLength(1);
-      }
 
-      await remove(withCatalog.id).expect(200, '');
+      await remove(withCatalog.id).expect(204, '');
 
-      for (const [index, kind] of kinds.entries()) {
+      for (const { kind, response } of before) {
         const after = await entries(survivor.id, kind).expect(200);
-        expect(after.body).toStrictEqual(before[index].body);
+        expect(after.body).toStrictEqual(response.body);
         for (const { id, title } of catalog[kind]) {
           const card = await request(api.server)
             .get(`/${kind}/${id}`)
@@ -1892,9 +2476,55 @@ describe('UsersController (e2e)', () => {
       }
     });
 
+    it.each([
+      {
+        target: rollbackWrite,
+        stage: 'удаления записей',
+        reference: 'REFERENCES "user_games" ("id")',
+        insert:
+          'INSERT INTO test_delete_reference SELECT "id" FROM "user_games" WHERE "userId" = $1',
+      },
+      {
+        target: rollbackCommit,
+        stage: 'коммита',
+        reference: 'REFERENCES "user" ("id") DEFERRABLE INITIALLY DEFERRED',
+        insert: 'INSERT INTO test_delete_reference VALUES ($1)',
+      },
+    ])(
+      'сохраняет профиль и все списки при отказе БД на этапе $stage',
+      async ({ target, reference, insert }) => {
+        const before = await Promise.all(
+          kinds.map(async (kind) => {
+            const response = await entries(target.id, kind).expect(200);
+            return { kind, body: response.body as unknown };
+          }),
+        );
+
+        await api.db.query(
+          `CREATE TABLE test_delete_reference (id uuid ${reference})`,
+        );
+        try {
+          await api.db.query(insert, [target.id]);
+          await remove(target.id).expect(
+            500,
+            error(500, 'Internal server error'),
+          );
+          await profile(target.id).expect(200, target);
+          await summary(target.id).expect(200, fullSummary);
+          for (const { kind, body } of before) {
+            const after = await entries(target.id, kind).expect(200);
+            expect(after.body).toStrictEqual(body);
+          }
+        } finally {
+          await api.db.query('DROP TABLE test_delete_reference');
+        }
+        await remove(target.id).expect(204, '');
+      },
+    );
+
     it('прекращает доступ со старым токеном удалённого аккаунта', async () => {
       await profile(deleted.id, deleted).expect(200);
-      await remove(deleted.id).expect(200, '');
+      await remove(deleted.id).expect(204, '');
       await list(deleted).expect(401, inactiveToken);
       await profile(deleted.id, deleted).expect(401, inactiveToken);
       await edit(deleted.id, { name: 'После удаления' }, deleted).expect(
@@ -1904,7 +2534,7 @@ describe('UsersController (e2e)', () => {
     });
 
     it('возвращает 404 для профиля и сводки удалённого аккаунта по обоим идентификаторам', async () => {
-      await remove(removed.id).expect(200, '');
+      await remove(removed.id).expect(204, '');
       for (const by of identifiers) {
         const identifier = identify(removed, by);
         await profile(identifier).expect(404, notFound);
@@ -1919,7 +2549,7 @@ describe('UsersController (e2e)', () => {
         remove(simultaneous.username),
       ]);
       const [success, failure] = responses.sort((a, b) => a.status - b.status);
-      expect(success.status).toBe(200);
+      expect(success.status).toBe(204);
       expect(success.text).toBe('');
       expect(failure.status).toBe(404);
       expect(failure.body).toStrictEqual(notFound);

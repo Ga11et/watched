@@ -9,17 +9,16 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
   ApiBadRequestResponse,
-  ApiBearerAuth,
   ApiBody,
   ApiConsumes,
   ApiCreatedResponse,
   ApiForbiddenResponse,
   ApiOperation,
   ApiTags,
-  ApiUnauthorizedResponse,
   ApiUnprocessableEntityResponse,
   ApiUnsupportedMediaTypeResponse,
 } from '@nestjs/swagger';
+import { ApiBearerSession } from '../auth/auth.decorators';
 import type { RequestWithUser } from '../auth/auth.types';
 import { ApiErrorDto } from '../common/dto/response/api-error.dto';
 import { UploadFileDto } from './dto/body/upload-file.dto';
@@ -41,7 +40,7 @@ export class FilesController {
       limits: { files: 1, fields: 0 },
     }),
   )
-  @ApiBearerAuth()
+  @ApiBearerSession()
   @ApiOperation({
     summary: 'Загрузить файл',
     description:
@@ -53,10 +52,6 @@ export class FilesController {
   @ApiBadRequestResponse({
     type: ApiErrorDto,
     description: 'Некорректная форма',
-  })
-  @ApiUnauthorizedResponse({
-    type: ApiErrorDto,
-    description: 'Требуется активная сессия',
   })
   @ApiForbiddenResponse({
     type: ApiErrorDto,
