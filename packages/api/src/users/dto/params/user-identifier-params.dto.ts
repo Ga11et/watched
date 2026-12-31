@@ -7,5 +7,5 @@ export class UserIdentifierParamsDto {
       'UUID или логин без учёта регистра. Строка в формате UUID всегда обозначает ID.',
   })
   @IsString()
-  identifier!: string;
+  identifier: string;
 }

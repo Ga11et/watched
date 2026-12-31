@@ -9,5 +9,5 @@ export class ChangeUserRoleDto {
     example: UserRole.USER,
   })
   @IsEnum(UserRole)
-  role!: UserRole;
+  role: UserRole;
 }

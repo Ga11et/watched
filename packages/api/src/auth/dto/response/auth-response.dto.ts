@@ -6,11 +6,11 @@ export class AuthResponseDto {
     description: 'Токен авторизации',
     example: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
   })
-  token!: string;
+  token: string;
 
   @ApiProperty({
     description: 'Данные пользователя',
     type: () => AuthUserDto,
   })
-  user!: AuthUserDto;
+  user: AuthUserDto;
 }

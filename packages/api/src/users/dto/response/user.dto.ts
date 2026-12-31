@@ -3,13 +3,13 @@ import { UserRole } from '../../users.constants';
 
 export class UserDto {
   @ApiProperty({ format: 'uuid' })
-  id!: string;
+  id: string;
 
   @ApiProperty({ example: 'Иван Иванов' })
-  name!: string;
+  name: string;
 
   @ApiProperty({ type: String, nullable: true, example: 'ivan' })
-  username!: string | null;
+  username: string | null;
 
   @ApiPropertyOptional({
     description:
@@ -21,14 +21,14 @@ export class UserDto {
   email?: string | null;
 
   @ApiProperty({ enum: UserRole, example: UserRole.USER })
-  role!: UserRole;
+  role: UserRole;
 
   @ApiProperty({ example: true })
-  isActive!: boolean;
+  isActive: boolean;
 
   @ApiProperty({ format: 'date-time' })
-  createdAt!: string;
+  createdAt: string;
 
   @ApiProperty({ format: 'date-time' })
-  updatedAt!: string;
+  updatedAt: string;
 }

@@ -7,7 +7,7 @@ export class UserDeletionSummaryDto {
     minimum: 0,
     example: 2,
   })
-  books!: number;
+  books: number;
 
   @ApiProperty({
     description:
@@ -16,7 +16,7 @@ export class UserDeletionSummaryDto {
     minimum: 0,
     example: 1,
   })
-  movies!: number;
+  movies: number;
 
   @ApiProperty({
     description:
@@ -25,7 +25,7 @@ export class UserDeletionSummaryDto {
     minimum: 0,
     example: 0,
   })
-  series!: number;
+  series: number;
 
   @ApiProperty({
     description: 'Количество игр в списке пользователя, которые будут удалены',
@@ -33,5 +33,5 @@ export class UserDeletionSummaryDto {
     minimum: 0,
     example: 5,
   })
-  games!: number;
+  games: number;
 }
