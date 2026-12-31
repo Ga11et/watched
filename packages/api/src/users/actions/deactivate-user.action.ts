@@ -18,14 +18,6 @@ export class DeactivateUserAction {
     identifier: string,
   ): Promise<DeactivateUserResult> {
     try {
-      if (!access.canManageAccounts) {
-        return {
-          status: 'error',
-          details: { code: 'forbidden' },
-          message: 'Admin access required',
-        };
-      }
-
       return await this.db.transaction(async (manager) => {
         const target = await this.users.getDeactivationTargetForUpdate(
           access,

@@ -3,7 +3,10 @@ import { DataSource } from 'typeorm';
 import { UserListsForUsersService } from '../../user-lists/user-lists-for-users.service';
 import { toUserDeletionSummaryDto } from '../users.mapper';
 import { UsersService } from '../users.service';
-import type { UserDeletionSummaryResult, UsersAccess } from '../users.types';
+import type {
+  UserDeletionSummaryResult,
+  AccountManagementAccess,
+} from '../users.types';
 
 @Injectable()
 export class GetUserDeletionSummaryQuery {
@@ -14,18 +17,10 @@ export class GetUserDeletionSummaryQuery {
   ) {}
 
   async execute(
-    access: UsersAccess,
+    access: AccountManagementAccess,
     identifier: string,
   ): Promise<UserDeletionSummaryResult> {
     try {
-      if (!access.canManageAccounts) {
-        return {
-          status: 'error',
-          details: { code: 'forbidden' },
-          message: 'Admin access required',
-        };
-      }
-
       // Пользователь и счётчики всех списков должны относиться к одному снимку БД.
       return await this.db.transaction('REPEATABLE READ', async (manager) => {
         const target = await this.users.getDeletionTarget(

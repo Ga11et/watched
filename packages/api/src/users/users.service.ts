@@ -2,9 +2,10 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { hash } from 'bcryptjs';
 import type { EntityManager } from 'typeorm';
 import type { ListUsersQueryDto } from './dto/query/list-users-query.dto';
+import type { AuthUserDto } from './dto/response/auth-user.dto';
 import type { UserDto } from './dto/response/user.dto';
 import { GUEST_USER_ID, UserRole } from './users.constants';
-import { toUserAccount, toUserDto } from './users.mapper';
+import { toAuthUserDto, toUserAccount, toUserDto } from './users.mapper';
 import { UsersRepository } from './users.repository';
 import {
   hasUserChanges,
@@ -29,6 +30,11 @@ const notFound = { kind: 'user_not_found', message: 'User not found' } as const;
 @Injectable()
 export class UsersService {
   constructor(private readonly users: UsersRepository) {}
+
+  async getCurrentProfile(userId: string): Promise<AuthUserDto | null> {
+    const user = await this.users.findById(userId);
+    return user?.isActive ? toAuthUserDto(user) : null;
+  }
 
   async findAll(
     access: UsersAccess,
@@ -179,7 +185,7 @@ export class UsersService {
   }
 
   async getDeletionTarget(
-    access: UsersAccess,
+    access: AccountManagementAccess,
     identifier: string,
     manager: EntityManager,
   ): Promise<DeletionTarget> {
@@ -188,7 +194,7 @@ export class UsersService {
   }
 
   async getDeletionTargetForUpdate(
-    access: UsersAccess,
+    access: AccountManagementAccess,
     identifier: string,
     manager: EntityManager,
   ): Promise<DeletionTarget> {
@@ -200,7 +206,7 @@ export class UsersService {
   }
 
   private checkDeletion(
-    access: UsersAccess,
+    access: AccountManagementAccess,
     user: StoredUser | null,
   ): DeletionTarget {
     if (!user) return notFound;

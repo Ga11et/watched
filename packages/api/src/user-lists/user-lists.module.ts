@@ -13,11 +13,14 @@ import { UserSeries } from './entities/user-series.entity';
 import { UserGame } from './entities/user-game.entity';
 import { Book } from '../books/entities/book.entity';
 import { Author } from '../authors/entities/author.entity';
-import { Movie } from '../movies/entities/movie.entity';
+import { MoviesModule } from '../movies/movies.module';
+import { CreateUserMovieAction } from './actions/create-user-movie.action';
+import { UpdateUserMovieAction } from './actions/update-user-movie.action';
 
 @Module({
   imports: [
     UsersModule,
+    MoviesModule,
     TypeOrmModule.forFeature([
       UserBook,
       UserMovie,
@@ -25,7 +28,6 @@ import { Movie } from '../movies/entities/movie.entity';
       UserGame,
       Book,
       Author,
-      Movie,
     ]),
   ],
   controllers: [UserListsController],
@@ -34,6 +36,8 @@ import { Movie } from '../movies/entities/movie.entity';
     UserListsRepository,
     GetUserListQuery,
     GetUserMovieQuery,
+    CreateUserMovieAction,
+    UpdateUserMovieAction,
   ],
 })
 export class UserListsModule {}

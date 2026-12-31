@@ -13,10 +13,8 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
-  ApiBearerAuth,
   ApiForbiddenResponse,
   ApiTags,
-  ApiUnauthorizedResponse,
   ApiOperation,
   ApiResponse,
   ApiParam,
@@ -24,6 +22,7 @@ import {
   ApiQuery,
   ApiConsumes,
 } from '@nestjs/swagger';
+import { ApiBearerSession } from '../auth/auth.decorators';
 import { ApiErrorDto } from '../common/dto/response/api-error.dto';
 import { adminOnlyGuard } from './games.guards';
 import { GamesService } from './games.service';
@@ -32,14 +31,7 @@ import { CreateGameDto } from './dto/create-game.dto';
 import { UpdateGameDto } from './dto/update-game.dto';
 
 @ApiTags('games')
-@ApiBearerAuth()
-@ApiUnauthorizedResponse({
-  type: ApiErrorDto,
-  description: 'Требуется активная сессия',
-  headers: {
-    'WWW-Authenticate': { schema: { type: 'string', example: 'Bearer' } },
-  },
-})
+@ApiBearerSession()
 @Controller('games')
 export class GamesController {
   constructor(private readonly gamesService: GamesService) {}

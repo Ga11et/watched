@@ -142,6 +142,15 @@ describe('CurrentUserController (e2e)', () => {
       );
     });
 
+    it('возвращает 401 при повреждённом JSON внутри JWT', async () => {
+      const parts = actors.user.token.split('.');
+      parts[1] = Buffer.from('{').toString('base64url');
+      await expectUnauthorized(
+        me().auth(parts.join('.'), { type: 'bearer' }),
+        'Invalid token',
+      );
+    });
+
     it('отклоняет токен с изменённой подписью', async () => {
       await expectUnauthorized(
         me().auth(`${actors.user.token}x`, { type: 'bearer' }),

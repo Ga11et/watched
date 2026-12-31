@@ -1,6 +1,8 @@
 import {
   Body,
+  ConflictException,
   Controller,
+  ForbiddenException,
   Delete,
   InternalServerErrorException,
   Get,
@@ -15,7 +17,6 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import {
-  ApiBearerAuth,
   ApiBody,
   ApiInternalServerErrorResponse,
   ApiNotFoundResponse,
@@ -23,8 +24,8 @@ import {
   ApiParam,
   ApiResponse,
   ApiTags,
-  ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
+import { ApiBearerSession } from '../auth/auth.decorators';
 import type { RequestWithUser } from '../auth/auth.types';
 import { ApiErrorDto } from '../common/dto/response/api-error.dto';
 import { GetUserListQuery } from './queries/get-user-list.query';
@@ -41,10 +42,16 @@ import type {
   ListReadAccess,
   ListReadResult,
   ListsByOwner,
-  UserMovieResponse,
+  CreateUserMovieResult,
+  UpdateUserMovieResult,
 } from './user-lists.types';
 import { UserBook } from './entities/user-book.entity';
-import { UserMovie } from './entities/user-movie.entity';
+import { UserMovieDto } from './dto/response/user-movie.dto';
+import { UserBookDto } from './dto/response/user-book.dto';
+import { UserGameDto } from './dto/response/user-game.dto';
+import { UserSeriesDto } from './dto/response/user-series.dto';
+import { CreateUserMovieAction } from './actions/create-user-movie.action';
+import { UpdateUserMovieAction } from './actions/update-user-movie.action';
 import { UserSeries } from './entities/user-series.entity';
 import { UserGame } from './entities/user-game.entity';
 import { CreateUserBookDto } from './dto/create-user-book.dto';
@@ -71,14 +78,7 @@ const guidPipe = uuidParamPipe('guid');
 type ListReadRequest = RequestWithUser & ListReadAccess;
 
 @ApiTags('user-lists')
-@ApiBearerAuth()
-@ApiUnauthorizedResponse({
-  type: ApiErrorDto,
-  description: 'Требуется активная сессия',
-  headers: {
-    'WWW-Authenticate': { schema: { type: 'string', example: 'Bearer' } },
-  },
-})
+@ApiBearerSession()
 @ApiInternalServerErrorResponse({
   type: ApiErrorDto,
   description: 'Ошибка сервера',
@@ -89,6 +89,8 @@ export class UserListsController {
     private readonly userListsService: UserListsService,
     private readonly getUserList: GetUserListQuery,
     private readonly getUserMovie: GetUserMovieQuery,
+    private readonly createUserMovie: CreateUserMovieAction,
+    private readonly updateUserMovie: UpdateUserMovieAction,
   ) {}
 
   @Get('user-books')
@@ -192,10 +194,16 @@ export class UserListsController {
 
   @Get('user-movies')
   @ApiOperation({ summary: 'Получить фильмы текущего пользователя' })
-  @ApiResponse({ status: 200, type: [UserMovie] })
-  getCurrentUserMovies(@Req() request: RequestWithUser) {
-    const user = request.user;
-    return this.userListsService.getCurrentUserMovies(user.id);
+  @ApiResponse({ status: 200, type: [UserMovieDto] })
+  async getCurrentUserMovies(
+    @Req() request: RequestWithUser,
+  ): Promise<UserMovieDto[]> {
+    return this.readResult(
+      await this.getUserList.execute('movies', {
+        userId: request.user.id,
+        scope: 'active',
+      }),
+    );
   }
 
   @Get('user-movies/stats')
@@ -236,11 +244,11 @@ export class UserListsController {
   })
   @ApiOperation({ summary: 'Получить запись фильма пользователя по GUID' })
   @ApiParam({ name: 'id', format: 'uuid' })
-  @ApiResponse({ status: 200, type: UserMovie })
+  @ApiResponse({ status: 200, type: UserMovieDto })
   async getUserMovieById(
     @Param('id', resourceIdPipe) id: string,
     @Req() { ownerScope }: ListReadRequest,
-  ): Promise<UserMovieResponse> {
+  ): Promise<UserMovieDto> {
     return this.readResult(await this.getUserMovie.execute(id, ownerScope));
   }
 
@@ -254,7 +262,7 @@ export class UserListsController {
       'Фильм не создаётся и не редактируется.',
   })
   @ApiBody({ type: CreateUserMovieDto })
-  @ApiResponse({ status: 201, type: UserMovie })
+  @ApiResponse({ status: 201, type: UserMovieDto })
   @ApiResponse({
     status: 404,
     description: 'Фильм с точным названием не найден',
@@ -268,11 +276,13 @@ export class UserListsController {
     status: 422,
     description: 'Невалидное тело запроса или лишние поля',
   })
-  createCurrentUserMovie(
+  async createCurrentUserMovie(
     @Req() request: RequestWithUser,
     @Body() dto: CreateUserMovieDto,
-  ) {
-    return this.userListsService.createCurrentUserMovie(request.user, dto);
+  ): Promise<UserMovieDto> {
+    return this.movieResult(
+      await this.createUserMovie.execute(request.user.id, dto),
+    );
   }
 
   @Put('user-movies/:id')
@@ -280,13 +290,15 @@ export class UserListsController {
   @ApiOperation({ summary: 'Обновить запись фильма в списке пользователя' })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiBody({ type: UpdateUserMovieDto })
-  @ApiResponse({ status: 200, type: UserMovie })
-  updateCurrentUserMovie(
+  @ApiResponse({ status: 200, type: UserMovieDto })
+  async updateCurrentUserMovie(
     @Param('id', resourceIdPipe) id: string,
     @Req() request: RequestWithUser,
     @Body() dto: UpdateUserMovieDto,
-  ) {
-    return this.userListsService.updateCurrentUserMovie(id, request.user, dto);
+  ): Promise<UserMovieDto> {
+    return this.movieResult(
+      await this.updateUserMovie.execute(id, request.user, dto),
+    );
   }
 
   @Delete('user-movies/:id')
@@ -462,7 +474,7 @@ export class UserListsController {
   })
   @ApiOperation({ summary: 'Получить книги пользователя по GUID' })
   @ApiParam({ name: 'guid', format: 'uuid' })
-  @ApiResponse({ status: 200, type: [UserBook] })
+  @ApiResponse({ status: 200, type: [UserBookDto] })
   async getUserBooksByGuid(
     @Param('guid', guidPipe) guid: string,
     @Req() { ownerScope }: ListReadRequest,
@@ -483,7 +495,7 @@ export class UserListsController {
   })
   @ApiOperation({ summary: 'Получить фильмы пользователя по GUID' })
   @ApiParam({ name: 'guid', format: 'uuid' })
-  @ApiResponse({ status: 200, type: [UserMovie] })
+  @ApiResponse({ status: 200, type: [UserMovieDto] })
   async getUserMoviesByGuid(
     @Param('guid', guidPipe) guid: string,
     @Req() { ownerScope }: ListReadRequest,
@@ -504,7 +516,7 @@ export class UserListsController {
   })
   @ApiOperation({ summary: 'Получить сериалы пользователя по GUID' })
   @ApiParam({ name: 'guid', format: 'uuid' })
-  @ApiResponse({ status: 200, type: [UserSeries] })
+  @ApiResponse({ status: 200, type: [UserSeriesDto] })
   async getUserSeriesByGuid(
     @Param('guid', guidPipe) guid: string,
     @Req() { ownerScope }: ListReadRequest,
@@ -525,7 +537,7 @@ export class UserListsController {
   })
   @ApiOperation({ summary: 'Получить игры пользователя по GUID' })
   @ApiParam({ name: 'guid', format: 'uuid' })
-  @ApiResponse({ status: 200, type: [UserGame] })
+  @ApiResponse({ status: 200, type: [UserGameDto] })
   async getUserGamesByGuid(
     @Param('guid', guidPipe) guid: string,
     @Req() { ownerScope }: ListReadRequest,
@@ -584,6 +596,22 @@ export class UserListsController {
         scope: ownerScope,
       }),
     );
+  }
+
+  private movieResult(
+    result: CreateUserMovieResult | UpdateUserMovieResult,
+  ): UserMovieDto {
+    if (result.status === 'success') return result.details;
+    switch (result.details.code) {
+      case 'not_found':
+        throw new NotFoundException(result.message);
+      case 'conflict':
+        throw new ConflictException(result.message);
+      case 'forbidden':
+        throw new ForbiddenException(result.message);
+      case 'internal_error':
+        throw new InternalServerErrorException(result.message);
+    }
   }
 
   private readResult<T>(result: ListReadResult<T>): T {

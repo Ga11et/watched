@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { DataSource, type EntityManager } from 'typeorm';
+import { DataSource, type EntityManager, QueryFailedError } from 'typeorm';
 import { isUuid } from '../common/utils/uuid.util';
 import { UserBook } from './entities/user-book.entity';
 import { UserGame } from './entities/user-game.entity';
@@ -35,10 +35,34 @@ export class UserListsRepository {
   }
 
   findMovie(id: string, manager: EntityManager): Promise<UserMovie | null> {
-    return manager.findOne(UserMovie, {
-      where: { id },
-      relations: { movie: { directors: true } },
-    });
+    return manager.findOneBy(UserMovie, { id });
+  }
+
+  saveMovie(entry: UserMovie, manager: EntityManager): Promise<UserMovie> {
+    return manager.save(UserMovie, entry);
+  }
+
+  movieConflict(error: unknown): 'duplicate' | 'movie_missing' | null {
+    if (
+      !(error instanceof QueryFailedError) ||
+      !('code' in error) ||
+      !('constraint' in error)
+    ) {
+      return null;
+    }
+    if (
+      error.code === '23505' &&
+      error.constraint === 'UQ_user_movies_user_movie'
+    ) {
+      return 'duplicate';
+    }
+    if (
+      error.code === '23503' &&
+      error.constraint === 'user_movies_movieId_fkey'
+    ) {
+      return 'movie_missing';
+    }
+    return null;
   }
 
   booksByOwner(userId: string, manager: EntityManager): Promise<UserBook[]> {
@@ -51,7 +75,7 @@ export class UserListsRepository {
   moviesByOwner(userId: string, manager: EntityManager): Promise<UserMovie[]> {
     return manager.find(UserMovie, {
       where: { userId },
-      relations: { movie: { directors: true } },
+      order: { createdAt: 'DESC' },
     });
   }
 

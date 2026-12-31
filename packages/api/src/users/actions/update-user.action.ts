@@ -21,14 +21,6 @@ export class UpdateUserAction {
     input: Partial<UserProfile>,
   ): Promise<UpdateUserResult> {
     try {
-      if (!access.editScope) {
-        return {
-          status: 'error',
-          details: { code: 'forbidden' },
-          message: 'Cannot edit this user',
-        };
-      }
-
       return await this.db.transaction(async (manager) => {
         const target = await this.users.getEditTargetForUpdate(
           access,

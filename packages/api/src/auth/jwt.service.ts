@@ -76,28 +76,31 @@ export class JwtService {
   }
 
   verifyToken(token: string): VerifyTokenResult {
+    const secret = this.getSecret();
+    const algorithm = this.getAlgorithm();
+    let decoded: unknown;
     try {
-      const decoded: unknown = jwt.verify(token, this.getSecret(), {
-        algorithms: [this.getAlgorithm()],
-      });
-      if (
-        typeof decoded !== 'object' ||
-        decoded === null ||
-        !('exp' in decoded) ||
-        typeof decoded.exp !== 'number' ||
-        !Number.isFinite(decoded.exp) ||
-        !('userId' in decoded) ||
-        typeof decoded.userId !== 'string' ||
-        !isUuid(decoded.userId)
-      ) {
-        return { kind: 'invalid' };
-      }
-
-      return { kind: 'valid', userId: decoded.userId };
+      decoded = jwt.verify(token, secret, { algorithms: [algorithm] });
     } catch (error: unknown) {
       if (error instanceof TokenExpiredError) return { kind: 'expired' };
-      if (error instanceof JsonWebTokenError) return { kind: 'invalid' };
+      if (error instanceof JsonWebTokenError || error instanceof SyntaxError) {
+        return { kind: 'invalid' };
+      }
       throw error;
     }
+    if (
+      typeof decoded !== 'object' ||
+      decoded === null ||
+      !('exp' in decoded) ||
+      typeof decoded.exp !== 'number' ||
+      !Number.isFinite(decoded.exp) ||
+      !('userId' in decoded) ||
+      typeof decoded.userId !== 'string' ||
+      !isUuid(decoded.userId)
+    ) {
+      return { kind: 'invalid' };
+    }
+
+    return { kind: 'valid', userId: decoded.userId };
   }
 }

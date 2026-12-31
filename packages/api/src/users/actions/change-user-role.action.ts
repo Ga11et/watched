@@ -20,14 +20,6 @@ export class ChangeUserRoleAction {
     role: UserRole,
   ): Promise<ChangeUserRoleResult> {
     try {
-      if (!access.canManageAccounts) {
-        return {
-          status: 'error',
-          details: { code: 'forbidden' },
-          message: 'Admin access required',
-        };
-      }
-
       return await this.db.transaction(async (manager) => {
         const target = await this.users.getRoleChangeTargetForUpdate(
           access,

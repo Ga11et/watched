@@ -5,7 +5,6 @@ import { toUserAccount } from './users.mapper';
 import { UsersRepository } from './users.repository';
 import type {
   ActiveActorResult,
-  CurrentUserResult,
   GuestUserResult,
   LoginUserInput,
   LoginUserResult,
@@ -37,16 +36,6 @@ export class UsersForAuthService {
       if (!guest) return { kind: 'missing' };
       if (!guest.isActive) return { kind: 'inactive' };
       return { kind: 'success', user: toUserAccount(guest) };
-    } catch {
-      return { kind: 'internal_error' };
-    }
-  }
-
-  async getCurrentProfile(userId: string): Promise<CurrentUserResult> {
-    try {
-      const user = await this.users.findById(userId);
-      if (!user?.isActive) return { kind: 'unavailable' };
-      return { kind: 'success', user: toUserAccount(user) };
     } catch {
       return { kind: 'internal_error' };
     }

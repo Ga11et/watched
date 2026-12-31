@@ -1,9 +1,15 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { MoviesForUserListsService } from '../../movies/movies-for-user-lists.service';
 import { UsersForUserListsService } from '../../users/users-for-user-lists.service';
 import type { ListOwnerLookup } from '../../users/users.types';
+import { toUserMovieDto } from '../user-lists.mapper';
 import { UserListsService } from '../user-lists.service';
 import type { ListReadResult, ListsByOwner } from '../user-lists.types';
+
+type ListReaders = {
+  [K in keyof ListsByOwner]: () => Promise<ListsByOwner[K]>;
+};
 
 @Injectable()
 export class GetUserListQuery {
@@ -11,6 +17,7 @@ export class GetUserListQuery {
     private readonly db: DataSource,
     private readonly users: UsersForUserListsService,
     private readonly lists: UserListsService,
+    private readonly movies: MoviesForUserListsService,
   ) {}
 
   async execute<K extends keyof ListsByOwner>(
@@ -34,11 +41,24 @@ export class GetUserListQuery {
             message: 'User not found',
           };
         }
-        const entries = await this.lists.getByOwner(
-          list,
-          owner.userId,
-          manager,
-        );
+        const { userId } = owner;
+        const read: ListReaders = {
+          books: () => this.lists.booksByOwner(userId, manager),
+          movies: async () => {
+            const entries = await this.lists.moviesByOwner(userId, manager);
+            const movies = await this.movies.byIds(
+              entries.map((entry) => entry.movieId),
+              manager,
+            );
+            return entries.map((entry) => toUserMovieDto(entry, movies));
+          },
+          series: () => this.lists.seriesByOwner(userId, manager),
+          games: () => this.lists.gamesByOwner(userId, manager),
+          // До реализации списков авторов и режиссёров сохраняем пустые ответы.
+          authors: () => Promise.resolve([]),
+          directors: () => Promise.resolve([]),
+        };
+        const entries = await read[list]();
         return {
           status: 'success',
           details: entries,

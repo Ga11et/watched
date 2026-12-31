@@ -123,23 +123,19 @@ export type GuestUserResult =
   | { readonly kind: 'missing' | 'inactive' }
   | InternalError;
 
-export type CurrentUserResult =
-  AuthProfileSuccess | { readonly kind: 'unavailable' } | InternalError;
-
 export type ActiveActorResult =
   | { readonly kind: 'success'; readonly actor: ActiveActor }
   | { readonly kind: 'unavailable' }
   | InternalError;
 
 type UserConflict = 'shared_guest' | 'self';
+type UserDenial = 'forbidden' | UserConflict;
 
-export interface UserOperationError<
-  Conflict extends UserConflict = UserConflict,
-> {
-  readonly code: 'forbidden' | 'user_not_found' | Conflict | 'internal_error';
+export interface UserOperationError<Conflict extends UserDenial = UserDenial> {
+  readonly code: 'user_not_found' | Conflict | 'internal_error';
 }
 
-export type ChangeTarget<Denial extends UserConflict | 'forbidden'> =
+export type ChangeTarget<Denial extends UserDenial> =
   | { readonly kind: 'allowed'; readonly user: StoredUser }
   | { readonly kind: 'user_not_found' | Denial; readonly message: string };
 
@@ -150,12 +146,12 @@ export type SaveChangesResult =
       readonly violations: Readonly<Record<string, string>>;
     };
 
-type UserChangeResult<Conflict extends UserConflict> = Exclude<
+type UserChangeResult<Conflict extends UserDenial> = Exclude<
   ActionResult<UserDto, InvalidUserFields | UserOperationError<Conflict>>,
   { status: 'skip' }
 >;
 
-export type UpdateUserResult = UserChangeResult<'shared_guest'>;
+export type UpdateUserResult = UserChangeResult<'forbidden' | 'shared_guest'>;
 export type ChangeUserRoleResult = UserChangeResult<'shared_guest'>;
 export type DeactivateUserResult = UserChangeResult<'self'>;
 
@@ -167,11 +163,11 @@ export type DeletionTarget =
     };
 
 export type DeleteUserResult = Exclude<
-  ActionResult<readonly [], UserOperationError>,
+  ActionResult<readonly [], UserOperationError<UserConflict>>,
   { status: 'skip' }
 >;
 
 export type UserDeletionSummaryResult = QueryResult<
   UserDeletionSummaryDto,
-  UserOperationError
+  UserOperationError<UserConflict>
 >;

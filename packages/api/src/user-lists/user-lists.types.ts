@@ -1,10 +1,10 @@
 import type { QueryResult } from '../common/query.types';
-import type { UserListMovieDto } from '../movies/dto/response/user-list-movie.dto';
+import type { ActionResult } from '../common/action.types';
 import type { ListOwnerLookup } from '../users/users.types';
-import type { UserBook } from './entities/user-book.entity';
-import type { UserGame } from './entities/user-game.entity';
-import type { UserMovie } from './entities/user-movie.entity';
-import type { UserSeries } from './entities/user-series.entity';
+import type { UserBookDto } from './dto/response/user-book.dto';
+import type { UserGameDto } from './dto/response/user-game.dto';
+import type { UserMovieDto } from './dto/response/user-movie.dto';
+import type { UserSeriesDto } from './dto/response/user-series.dto';
 
 export interface UserListCounts {
   readonly books: number;
@@ -17,24 +17,27 @@ export interface ListReadAccess {
   ownerScope: ListOwnerLookup['scope'];
 }
 
-export type UserMovieResponse = Pick<
-  UserMovie,
-  | 'id'
-  | 'userId'
-  | 'rating'
-  | 'watchedAt'
-  | 'comment'
-  | 'createdAt'
-  | 'updatedAt'
-> & {
-  movie: UserListMovieDto;
-};
+export type CreateUserMovieResult = Exclude<
+  ActionResult<
+    UserMovieDto,
+    { readonly code: 'not_found' | 'conflict' | 'internal_error' }
+  >,
+  { status: 'skip' }
+>;
+
+export type UpdateUserMovieResult = Exclude<
+  ActionResult<
+    UserMovieDto,
+    { readonly code: 'not_found' | 'forbidden' | 'internal_error' }
+  >,
+  { status: 'skip' }
+>;
 
 export interface ListsByOwner {
-  books: UserBook[];
-  movies: UserMovieResponse[];
-  series: UserSeries[];
-  games: UserGame[];
+  books: UserBookDto[];
+  movies: UserMovieDto[];
+  series: UserSeriesDto[];
+  games: UserGameDto[];
   authors: string[];
   directors: string[];
 }

@@ -683,6 +683,25 @@ describe('UserListsController (e2e)', () => {
     });
 
     it.each([
+      ['books', 'UserBookDto'],
+      ['movies', 'UserMovie'],
+      ['series', 'UserSeriesDto'],
+      ['games', 'UserGameDto'],
+    ])('описывает формат записей списка %s', (list, schema) => {
+      const path = '/user/{guid}/' + list;
+      expect(document.paths[path]?.get?.responses[200]).toMatchObject({
+        content: {
+          'application/json': {
+            schema: {
+              type: 'array',
+              items: { $ref: '#/components/schemas/' + schema },
+            },
+          },
+        },
+      });
+    });
+
+    it.each([
       '/user-movies/{id}',
       ...[...lists, 'authors', 'directors'].map(
         (list) => `/user/{guid}/${list}`,

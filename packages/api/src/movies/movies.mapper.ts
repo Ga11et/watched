@@ -2,10 +2,36 @@ import type { MovieDirectorDto } from '../directors/dto/response/movie-director.
 import type { UserListMovieDto } from './dto/response/user-list-movie.dto';
 import type { MovieDto } from './dto/response/movie.dto';
 import type { Movie } from './entities/movie.entity';
+import type { MovieForList } from './movies.types';
 
-function movieDirectors(movie: Movie): MovieDirectorDto[] {
+export function toMovieForList(movie: Movie): MovieForList {
   if (!movie.directors) throw new Error('Не загружены режиссёры фильма');
-  return movie.directors
+  return {
+    id: movie.id,
+    title: movie.title,
+    genre: movie.genre,
+    releaseYear: movie.releaseYear,
+    poster: movie.poster,
+    createdAt: movie.createdAt,
+    updatedAt: movie.updatedAt,
+    directors: movie.directors.map(
+      ({ id, fullName, photo, comment, createdAt, updatedAt }) => ({
+        id,
+        fullName,
+        photo,
+        comment,
+        createdAt,
+        updatedAt,
+      }),
+    ),
+  };
+}
+
+function movieDirectors(
+  directors: MovieForList['directors'] | undefined,
+): MovieDirectorDto[] {
+  if (!directors) throw new Error('Не загружены режиссёры фильма');
+  return directors
     .map((director) => ({
       id: director.id,
       fullName: director.fullName,
@@ -24,20 +50,20 @@ export function toMovieDto(movie: Movie): MovieDto {
     genre: movie.genre,
     releaseYear: movie.releaseYear,
     poster: movie.poster,
-    directors: movieDirectors(movie),
+    directors: movieDirectors(movie.directors),
     createdAt: movie.createdAt.toISOString(),
     updatedAt: movie.updatedAt.toISOString(),
   };
 }
 
-export function toUserListMovieDto(movie: Movie): UserListMovieDto {
+export function toUserListMovieDto(movie: MovieForList): UserListMovieDto {
   return {
     id: movie.id,
     title: movie.title,
     genre: movie.genre,
     releaseYear: movie.releaseYear,
     poster: movie.poster,
-    directors: movieDirectors(movie),
+    directors: movieDirectors(movie.directors),
     createdAt: movie.createdAt.toISOString(),
     updatedAt: movie.updatedAt.toISOString(),
   };

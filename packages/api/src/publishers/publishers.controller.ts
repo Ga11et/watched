@@ -17,7 +17,6 @@ import {
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
-  ApiBearerAuth,
   ApiCreatedResponse,
   ApiForbiddenResponse,
   ApiInternalServerErrorResponse,
@@ -26,10 +25,10 @@ import {
   ApiOkResponse,
   ApiOperation,
   ApiTags,
-  ApiUnauthorizedResponse,
   ApiUnprocessableEntityResponse,
   ApiUnsupportedMediaTypeResponse,
 } from '@nestjs/swagger';
+import { ApiBearerSession } from '../auth/auth.decorators';
 import type { RequestWithUser } from '../auth/auth.types';
 import { ApiErrorDto } from '../common/dto/response/api-error.dto';
 import { CreatePublisherAction } from './actions/create-publisher.action';
@@ -46,11 +45,7 @@ import { PublisherDto } from './dto/response/publisher.dto';
 import { PublisherStatsDto } from './dto/response/publisher-stats.dto';
 
 @ApiTags('publishers')
-@ApiBearerAuth()
-@ApiUnauthorizedResponse({
-  type: ApiErrorDto,
-  description: 'Требуется активная сессия',
-})
+@ApiBearerSession()
 @ApiInternalServerErrorResponse({
   type: ApiErrorDto,
   description: 'Ошибка сервера',

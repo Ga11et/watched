@@ -89,10 +89,25 @@ describe('AppController (e2e)', () => {
         const route = `${method.toUpperCase()} ${path}`;
         if (publicRoutes.includes(route)) {
           expect(operation.security).toBeUndefined();
+          expect(operation.responses[401] ?? {}).not.toHaveProperty(
+            'headers.WWW-Authenticate',
+          );
           open.push(route);
           continue;
         }
         expect(operation.security).toStrictEqual([{ bearer: [] }]);
+        expect(operation.responses[401]).toMatchObject({
+          headers: {
+            'WWW-Authenticate': {
+              schema: { type: 'string', example: 'Bearer' },
+            },
+          },
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/ApiErrorDto' },
+            },
+          },
+        });
         const url = path.replace(/\{[^}]+\}/g, MISSING_ID);
         await request(api.server)
           [method](url)

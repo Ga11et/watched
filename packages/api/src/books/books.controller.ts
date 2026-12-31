@@ -18,7 +18,6 @@ import {
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
-  ApiBearerAuth,
   ApiConflictResponse,
   ApiCreatedResponse,
   ApiForbiddenResponse,
@@ -28,10 +27,10 @@ import {
   ApiOkResponse,
   ApiOperation,
   ApiTags,
-  ApiUnauthorizedResponse,
   ApiUnprocessableEntityResponse,
   ApiUnsupportedMediaTypeResponse,
 } from '@nestjs/swagger';
+import { ApiBearerSession } from '../auth/auth.decorators';
 import type { RequestWithUser } from '../auth/auth.types';
 import { ApiErrorDto } from '../common/dto/response/api-error.dto';
 import { CreateBookAction } from './actions/create-book.action';
@@ -51,11 +50,7 @@ import { BookDto } from './dto/response/book.dto';
 import { BookStatsDto } from './dto/response/book-stats.dto';
 
 @ApiTags('books')
-@ApiBearerAuth()
-@ApiUnauthorizedResponse({
-  type: ApiErrorDto,
-  description: 'Требуется активная сессия',
-})
+@ApiBearerSession()
 @ApiForbiddenResponse({
   type: ApiErrorDto,
   description: 'Роль не позволяет выполнить операцию',

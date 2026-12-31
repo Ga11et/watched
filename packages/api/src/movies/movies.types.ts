@@ -26,3 +26,26 @@ export type DeleteMovieResult = Exclude<
   >,
   { status: 'skip' }
 >;
+
+export type MovieMatch =
+  | { readonly kind: 'missing' }
+  | { readonly kind: 'ambiguous' }
+  | { readonly kind: 'found'; readonly id: string };
+
+export interface MovieForList {
+  readonly id: string;
+  readonly title: string;
+  readonly genre: string | null;
+  readonly releaseYear: number | null;
+  readonly poster: string | null;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+  readonly directors: readonly {
+    readonly id: string;
+    readonly fullName: string;
+    readonly photo: string | null;
+    readonly comment: string | null;
+    readonly createdAt: Date;
+    readonly updatedAt: Date;
+  }[];
+}

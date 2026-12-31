@@ -18,7 +18,6 @@ import {
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
-  ApiBearerAuth,
   ApiConflictResponse,
   ApiForbiddenResponse,
   ApiInternalServerErrorResponse,
@@ -27,10 +26,10 @@ import {
   ApiOkResponse,
   ApiOperation,
   ApiTags,
-  ApiUnauthorizedResponse,
   ApiUnprocessableEntityResponse,
   ApiUnsupportedMediaTypeResponse,
 } from '@nestjs/swagger';
+import { ApiBearerSession } from '../auth/auth.decorators';
 import type { RequestWithUser } from '../auth/auth.types';
 import { ApiErrorDto } from '../common/dto/response/api-error.dto';
 import { ChangeUserRoleAction } from './actions/change-user-role.action';
@@ -68,14 +67,7 @@ type ManageAccountsRequest = RequestWithUser &
   UsersContext<AccountManagementAccess>;
 
 @ApiTags('users')
-@ApiBearerAuth()
-@ApiUnauthorizedResponse({
-  type: ApiErrorDto,
-  description: 'Требуется активная сессия',
-  headers: {
-    'WWW-Authenticate': { schema: { type: 'string', example: 'Bearer' } },
-  },
-})
+@ApiBearerSession()
 @ApiInternalServerErrorResponse({
   type: ApiErrorDto,
   description: 'Ошибка сервера',
@@ -133,7 +125,7 @@ export class UsersController {
   @ApiOperation({
     summary: 'Обновить профиль',
     description:
-      'USER может изменить свой профиль, ADMIN — любой, кроме общего гостевого. Пробелы по краям строк удаляются. Пропущенные поля сохраняются. Для очистки логина или email передайте null. Пустая строка недопустима. Должен остаться хотя бы один способ входа. Без фактических изменений updatedAt сохраняется.',
+      'GUEST получает 403 до поиска профиля и проверки полей. USER может изменить свой профиль, ADMIN — любой, кроме общего гостевого. Пробелы по краям строк удаляются. Пропущенные поля сохраняются. Для очистки логина или email передайте null. Пустая строка недопустима. Должен остаться хотя бы один способ входа. Без фактических изменений updatedAt сохраняется.',
   })
   @ApiOkResponse({ type: UserDto })
   @ApiBadRequestResponse({
@@ -175,7 +167,7 @@ export class UsersController {
   @ApiOperation({
     summary: 'Изменить роль пользователя',
     description:
-      'Только ADMIN. Можно изменить собственную роль. Новые права действуют со следующего запроса, включая ранее выданные токены. Повтор той же роли сохраняет updatedAt.',
+      'Только ADMIN. Для остальных ролей 403 до поиска профиля и проверки полей. Можно изменить собственную роль. Новые права действуют со следующего запроса, включая ранее выданные токены. Повтор той же роли сохраняет updatedAt.',
   })
   @ApiOkResponse({ type: UserDto })
   @ApiBadRequestResponse({
@@ -217,7 +209,7 @@ export class UsersController {
   @ApiOperation({
     summary: 'Деактивировать пользователя',
     description:
-      'ADMIN может деактивировать другой аккаунт, включая общего гостя. Следующий запрос с прежним токеном отклоняется. Повторная деактивация сохраняет updatedAt. Запрос без тела.',
+      'ADMIN может деактивировать другой аккаунт, включая общего гостя. Для остальных ролей 403 до поиска профиля и проверки тела. Следующий запрос с прежним токеном отклоняется. Повторная деактивация сохраняет updatedAt. Запрос без тела.',
   })
   @ApiOkResponse({ type: UserDto })
   @ApiBadRequestResponse({

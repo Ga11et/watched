@@ -13,10 +13,8 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
-  ApiBearerAuth,
   ApiForbiddenResponse,
   ApiTags,
-  ApiUnauthorizedResponse,
   ApiOperation,
   ApiResponse,
   ApiParam,
@@ -24,6 +22,7 @@ import {
   ApiConsumes,
   ApiQuery,
 } from '@nestjs/swagger';
+import { ApiBearerSession } from '../auth/auth.decorators';
 import { ApiErrorDto } from '../common/dto/response/api-error.dto';
 import { adminOnlyGuard } from './series.guards';
 import { SeriesService } from './series.service';
@@ -32,14 +31,7 @@ import { CreateSeriesDto } from './dto/create-series.dto';
 import { UpdateSeriesDto } from './dto/update-series.dto';
 
 @ApiTags('series')
-@ApiBearerAuth()
-@ApiUnauthorizedResponse({
-  type: ApiErrorDto,
-  description: 'Требуется активная сессия',
-  headers: {
-    'WWW-Authenticate': { schema: { type: 'string', example: 'Bearer' } },
-  },
-})
+@ApiBearerSession()
 @Controller('series')
 export class SeriesController {
   constructor(private readonly seriesService: SeriesService) {}
