@@ -3,30 +3,30 @@ import { MovieDirectorDto } from '../../../directors/dto/response/movie-director
 
 export class UserListMovieDto {
   @ApiProperty({ format: 'uuid' })
-  id!: string;
+  id: string;
 
   @ApiProperty({ example: 'Интерстеллар' })
-  title!: string;
+  title: string;
 
   @ApiProperty({ type: String, nullable: true })
-  genre!: string | null;
+  genre: string | null;
 
   @ApiProperty({ type: 'integer', nullable: true })
-  releaseYear!: number | null;
+  releaseYear: number | null;
 
   @ApiProperty({
     type: String,
     nullable: true,
     example: '/uploads/movies/92cad744-3fa5-470c-b4f3-908e5249e22e.png',
   })
-  poster!: string | null;
+  poster: string | null;
 
   @ApiProperty({ type: [MovieDirectorDto] })
-  directors!: MovieDirectorDto[];
+  directors: MovieDirectorDto[];
 
   @ApiProperty({ format: 'date-time' })
-  createdAt!: string;
+  createdAt: string;
 
   @ApiProperty({ format: 'date-time' })
-  updatedAt!: string;
+  updatedAt: string;
 }

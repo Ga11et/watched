@@ -20,7 +20,7 @@ export class MovieFieldsDto {
   })
   @Matches(/\S/, { message: 'Название не может быть пустым' })
   @IsString()
-  title!: string;
+  title: string;
 
   @ApiPropertyOptional({ type: String, nullable: true, example: 'Драма' })
   @IsOptional()
