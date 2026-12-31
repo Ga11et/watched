@@ -10,7 +10,7 @@ import type { ListMoviesQueryDto } from './dto/query/list-movies-query.dto';
 import type { MovieDto } from './dto/response/movie.dto';
 import type { MovieStatsDto } from './dto/response/movie-stats.dto';
 import type { Movie } from './entities/movie.entity';
-import { MovieInUseError, MovieNotFoundError } from './movies.errors';
+import { DirectorsNotFoundError, MovieInUseError } from './movies.errors';
 import { toMovieDto } from './movies.mapper';
 import { MoviesRepository } from './movies.repository';
 
@@ -41,12 +41,12 @@ export class MoviesService {
     return toMovieDto(movie);
   }
 
-  async getByIdForUpdate(id: string, manager: EntityManager): Promise<Movie> {
-    const movie = isUuid(id)
-      ? await this.movies.findByIdForUpdate(id, manager)
-      : null;
-    if (!movie) throw new MovieNotFoundError(`Фильм с ID ${id} не найден`);
-    return movie;
+  async findByIdForUpdate(
+    id: string,
+    manager: EntityManager,
+  ): Promise<Movie | null> {
+    if (!isUuid(id)) return null;
+    return this.movies.findByIdForUpdate(id, manager);
   }
 
   async save(
@@ -54,7 +54,9 @@ export class MoviesService {
     directorIds: readonly string[] | undefined,
     manager: EntityManager,
   ): Promise<MovieDto> {
-    return toMovieDto(await this.movies.save(movie, directorIds, manager));
+    const saved = await this.movies.save(movie, directorIds, manager);
+    if (!saved) throw new DirectorsNotFoundError();
+    return toMovieDto(saved);
   }
 
   async remove(id: string, manager: EntityManager): Promise<void> {

@@ -1,14 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { DirectorsService } from '../../directors/directors.service';
 import { FilesService } from '../../files/files.service';
 import type { UploadedFile } from '../../files/files.types';
 import type { UpdateMovieDto } from '../dto/body/update-movie.dto';
-import {
-  DirectorsNotFoundError,
-  MovieNotFoundError,
-  PosterUnavailableError,
-} from '../movies.errors';
+import { DirectorsNotFoundError } from '../movies.errors';
 import { MoviesService } from '../movies.service';
 import type { UpdateMovieIds, UpdateMovieResult } from '../movies.types';
 
@@ -17,7 +12,6 @@ export class UpdateMovieAction {
   constructor(
     private readonly db: DataSource,
     private readonly movies: MoviesService,
-    private readonly directors: DirectorsService,
     private readonly files: FilesService,
   ) {}
 
@@ -29,13 +23,14 @@ export class UpdateMovieAction {
     let newPoster: string | null = null;
     let previousPoster: string | null = null;
     try {
-      const saved = await this.db.transaction(async (manager) => {
-        const movie = await this.movies.getByIdForUpdate(movieId, manager);
-        if (
-          dto.directorIds !== undefined &&
-          !(await this.directors.allExistForUpdate(dto.directorIds, manager))
-        ) {
-          throw new DirectorsNotFoundError();
+      return await this.db.transaction<UpdateMovieResult>(async (manager) => {
+        const movie = await this.movies.findByIdForUpdate(movieId, manager);
+        if (!movie) {
+          return {
+            status: 'error',
+            details: { code: 'movie_not_found' },
+            message: `Фильм с ID ${movieId} не найден`,
+          };
         }
 
         if (dto.posterId !== undefined) {
@@ -44,7 +39,13 @@ export class UpdateMovieAction {
               { ownerId, fileId: dto.posterId },
               manager,
             );
-            if (!upload) throw new PosterUnavailableError();
+            if (!upload) {
+              return {
+                status: 'error',
+                details: { code: 'poster_unavailable' },
+                message: 'Постер недоступен',
+              };
+            }
             newPoster = await this.movies.savePoster(upload);
           }
           previousPoster = movie.poster;
@@ -57,27 +58,15 @@ export class UpdateMovieAction {
         movie.updatedAt = new Date(
           Math.max(Date.now(), movie.updatedAt.getTime() + 1),
         );
-        return this.movies.save(movie, dto.directorIds, manager);
+        const saved = await this.movies.save(movie, dto.directorIds, manager);
+        return { status: 'success', details: saved, message: 'Фильм обновлён' };
       });
-
-      if (upload) await this.files.removeFile(upload).catch(() => undefined);
-      if (previousPoster) {
-        await this.movies
-          .removeUnusedPoster(previousPoster)
-          .catch(() => undefined);
-      }
-      return { status: 'success', details: saved, message: 'Фильм обновлён' };
     } catch (error: unknown) {
       // При откате и загрузка, и прежний постер нужны для повторной попытки.
+      upload = null;
+      previousPoster = null;
       if (newPoster) {
         await this.movies.removePoster(newPoster).catch(() => undefined);
-      }
-      if (error instanceof MovieNotFoundError) {
-        return {
-          status: 'error',
-          details: { code: 'movie_not_found' },
-          message: error.message,
-        };
       }
       if (error instanceof DirectorsNotFoundError) {
         return {
@@ -86,18 +75,18 @@ export class UpdateMovieAction {
           message: 'Один или несколько режиссёров не найдены',
         };
       }
-      if (error instanceof PosterUnavailableError) {
-        return {
-          status: 'error',
-          details: { code: 'poster_unavailable' },
-          message: 'Постер недоступен',
-        };
-      }
       return {
         status: 'error',
         details: { code: 'internal_error' },
         message: 'Не удалось обновить фильм',
       };
+    } finally {
+      if (upload) await this.files.removeFile(upload).catch(() => undefined);
+      if (previousPoster) {
+        await this.movies
+          .removeUnusedPoster(previousPoster)
+          .catch(() => undefined);
+      }
     }
   }
 }

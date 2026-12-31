@@ -5,6 +5,16 @@ import type { ListMoviesQueryDto } from './dto/query/list-movies-query.dto';
 import type { MovieStatsDto } from './dto/response/movie-stats.dto';
 import { Movie } from './entities/movie.entity';
 
+function violatesForeignKey(error: unknown, constraint: string): boolean {
+  return (
+    error instanceof QueryFailedError &&
+    'code' in error &&
+    error.code === '23503' &&
+    'constraint' in error &&
+    error.constraint === constraint
+  );
+}
+
 @Injectable()
 export class MoviesRepository {
   constructor(
@@ -75,18 +85,33 @@ export class MoviesRepository {
     movie: Movie,
     directorIds: readonly string[] | undefined,
     manager: EntityManager,
-  ): Promise<Movie> {
+  ): Promise<Movie | null> {
     // Без directorIds связь не загружена и TypeORM её не изменяет.
     if (directorIds !== undefined) {
       manager.merge(Movie, movie, {
         directors: directorIds.map((id) => ({ id: id.toLowerCase() })),
       });
     }
-    const { id } = await manager.save(Movie, movie);
-    return manager.findOneOrFail(Movie, {
-      where: { id },
+    try {
+      await manager.save(Movie, movie);
+    } catch (error: unknown) {
+      if (violatesForeignKey(error, 'movie_directors_directorId_fkey')) {
+        return null;
+      }
+      throw error;
+    }
+    const saved = await manager.findOneOrFail(Movie, {
+      where: { id: movie.id },
       relations: { directors: true },
     });
+    // Уже существующая связь может исчезнуть каскадно без новой вставки.
+    if (
+      directorIds !== undefined &&
+      saved.directors?.length !== directorIds.length
+    ) {
+      return null;
+    }
+    return saved;
   }
 
   async remove(id: string, manager: EntityManager): Promise<boolean> {
@@ -94,13 +119,7 @@ export class MoviesRepository {
       await manager.delete(Movie, id);
       return true;
     } catch (error: unknown) {
-      if (
-        error instanceof QueryFailedError &&
-        'code' in error &&
-        error.code === '23503' &&
-        'constraint' in error &&
-        error.constraint === 'user_movies_movieId_fkey'
-      ) {
+      if (violatesForeignKey(error, 'user_movies_movieId_fkey')) {
         return false;
       }
       throw error;

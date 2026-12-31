@@ -1,14 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { DirectorsService } from '../../directors/directors.service';
 import { FilesService } from '../../files/files.service';
 import type { UploadedFile } from '../../files/files.types';
 import type { CreateMovieDto } from '../dto/body/create-movie.dto';
 import { Movie } from '../entities/movie.entity';
-import {
-  DirectorsNotFoundError,
-  PosterUnavailableError,
-} from '../movies.errors';
+import { DirectorsNotFoundError } from '../movies.errors';
 import { MoviesService } from '../movies.service';
 import type { CreateMovieResult } from '../movies.types';
 
@@ -17,7 +13,6 @@ export class CreateMovieAction {
   constructor(
     private readonly db: DataSource,
     private readonly movies: MoviesService,
-    private readonly directors: DirectorsService,
     private readonly files: FilesService,
   ) {}
 
@@ -28,20 +23,19 @@ export class CreateMovieAction {
     let upload: UploadedFile | null = null;
     let newPoster: string | null = null;
     try {
-      const saved = await this.db.transaction(async (manager) => {
-        if (
-          dto.directorIds !== undefined &&
-          !(await this.directors.allExistForUpdate(dto.directorIds, manager))
-        ) {
-          throw new DirectorsNotFoundError();
-        }
-
+      return await this.db.transaction<CreateMovieResult>(async (manager) => {
         if (dto.posterId != null) {
           upload = await this.files.take(
             { ownerId, fileId: dto.posterId },
             manager,
           );
-          if (!upload) throw new PosterUnavailableError();
+          if (!upload) {
+            return {
+              status: 'error',
+              details: { code: 'poster_unavailable' },
+              message: 'Постер недоступен',
+            };
+          }
           newPoster = await this.movies.savePoster(upload);
         }
 
@@ -50,12 +44,12 @@ export class CreateMovieAction {
         movie.genre = dto.genre ?? null;
         movie.releaseYear = dto.releaseYear ?? null;
         movie.poster = newPoster;
-        return this.movies.save(movie, dto.directorIds, manager);
+        const saved = await this.movies.save(movie, dto.directorIds, manager);
+        return { status: 'success', details: saved, message: 'Фильм создан' };
       });
-
-      if (upload) await this.files.removeFile(upload).catch(() => undefined);
-      return { status: 'success', details: saved, message: 'Фильм создан' };
     } catch (error: unknown) {
+      // После отката временная загрузка доступна для повторной попытки.
+      upload = null;
       if (newPoster) {
         await this.movies.removePoster(newPoster).catch(() => undefined);
       }
@@ -66,18 +60,13 @@ export class CreateMovieAction {
           message: 'Один или несколько режиссёров не найдены',
         };
       }
-      if (error instanceof PosterUnavailableError) {
-        return {
-          status: 'error',
-          details: { code: 'poster_unavailable' },
-          message: 'Постер недоступен',
-        };
-      }
       return {
         status: 'error',
         details: { code: 'internal_error' },
         message: 'Не удалось создать фильм',
       };
+    } finally {
+      if (upload) await this.files.removeFile(upload).catch(() => undefined);
     }
   }
 }

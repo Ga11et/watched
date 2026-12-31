@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { MovieInUseError, MovieNotFoundError } from '../movies.errors';
+import { MovieInUseError } from '../movies.errors';
 import { MoviesService } from '../movies.service';
 import type { DeleteMovieResult } from '../movies.types';
 
@@ -12,24 +12,23 @@ export class DeleteMovieAction {
   ) {}
 
   async execute(id: string): Promise<DeleteMovieResult> {
+    let posterToRemove: string | null = null;
     try {
-      const poster = await this.db.transaction(async (manager) => {
-        const movie = await this.movies.getByIdForUpdate(id, manager);
+      return await this.db.transaction<DeleteMovieResult>(async (manager) => {
+        const movie = await this.movies.findByIdForUpdate(id, manager);
+        if (!movie) {
+          return {
+            status: 'error',
+            details: { code: 'movie_not_found' },
+            message: `Фильм с ID ${id} не найден`,
+          };
+        }
         await this.movies.remove(movie.id, manager);
-        return movie.poster;
+        posterToRemove = movie.poster;
+        return { status: 'success', details: [], message: 'Фильм удалён' };
       });
-      if (poster) {
-        await this.movies.removeUnusedPoster(poster).catch(() => undefined);
-      }
-      return { status: 'success', details: [], message: 'Фильм удалён' };
     } catch (error: unknown) {
-      if (error instanceof MovieNotFoundError) {
-        return {
-          status: 'error',
-          details: { code: 'movie_not_found' },
-          message: error.message,
-        };
-      }
+      posterToRemove = null;
       if (error instanceof MovieInUseError) {
         return {
           status: 'error',
@@ -42,6 +41,12 @@ export class DeleteMovieAction {
         details: { code: 'internal_error' },
         message: 'Не удалось удалить фильм',
       };
+    } finally {
+      if (posterToRemove) {
+        await this.movies
+          .removeUnusedPoster(posterToRemove)
+          .catch(() => undefined);
+      }
     }
   }
 }

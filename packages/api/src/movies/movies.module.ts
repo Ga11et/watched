@@ -1,6 +1,5 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { DirectorsModule } from '../directors/directors.module';
 import { FilesModule } from '../files/files.module';
 import { CreateMovieAction } from './actions/create-movie.action';
 import { DeleteMovieAction } from './actions/delete-movie.action';
@@ -11,7 +10,7 @@ import { MoviesService } from './movies.service';
 import { Movie } from './entities/movie.entity';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Movie]), DirectorsModule, FilesModule],
+  imports: [TypeOrmModule.forFeature([Movie]), FilesModule],
   controllers: [MoviesController],
   providers: [
     MoviesRepository,

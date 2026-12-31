@@ -1,6 +1,7 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiSchema } from '@nestjs/swagger';
 import { MovieDirectorDto } from '../../../directors/dto/response/movie-director.dto';
 
+@ApiSchema({ name: 'Movie' })
 export class MovieDto {
   @ApiProperty({ format: 'uuid' })
   id!: string;

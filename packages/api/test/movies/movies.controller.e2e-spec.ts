@@ -381,7 +381,7 @@ describe('MoviesController (e2e)', () => {
 
   describe('OpenAPI Movies', () => {
     let document: OpenAPIObject;
-    const movieRef = { $ref: '#/components/schemas/MovieDto' };
+    const movieRef = { $ref: '#/components/schemas/Movie' };
     const statsRef = { $ref: '#/components/schemas/MovieStatsDto' };
     const errorRef = { $ref: '#/components/schemas/ApiErrorDto' };
 
@@ -570,7 +570,7 @@ describe('MoviesController (e2e)', () => {
       },
     );
 
-    it.each(['MovieDto', 'UserListMovieDto'])(
+    it.each(['Movie', 'UserListMovieDto'])(
       'описывает все поля фильма в %s без данных личной записи',
       (dto) => {
         const schema = document.components?.schemas?.[dto];
@@ -1094,9 +1094,11 @@ describe('MoviesController (e2e)', () => {
 
     it('сохраняет загрузку при неверных связях и позволяет исправить запрос', async () => {
       const posterId = await upload();
+      const before = await readdir('uploads/movies');
       await post()
         .send({ title, directorIds: [ethan.id, MISSING_ID], posterId })
         .expect(422, directorsMissing);
+      expect(await readdir('uploads/movies')).toEqual(before);
       await get('/movies').query({ search: title }).expect(200, []);
       const retried = await post()
         .send({ title, directorIds: [ethan.id], posterId })
@@ -1424,6 +1426,7 @@ describe('MoviesController (e2e)', () => {
           .send({ posterId: await upload() })
           .expect(200);
         const posterId = await upload();
+        const before = await readdir('uploads/movies');
         await patch(invalidDirector.id)
           .send({
             title: 'Подмена',
@@ -1431,6 +1434,7 @@ describe('MoviesController (e2e)', () => {
             posterId,
           })
           .expect(422, directorsMissing);
+        expect(await readdir('uploads/movies')).toEqual(before);
         await readMovie(invalidDirector.id).expect(200, saved.body);
         await request(api.server)
           .get(poster(saved.body))
