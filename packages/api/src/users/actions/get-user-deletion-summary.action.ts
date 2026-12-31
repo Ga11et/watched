@@ -1,9 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import type { AuthUser } from '../../auth/auth.types';
 import { UserListsForUsersService } from '../../user-lists/user-lists-for-users.service';
+import { toUserDeletionSummaryDto } from '../users.mapper';
 import { UsersService } from '../users.service';
-import type { UserDeletionSummaryResult } from '../users.types';
+import type { UserDeletionSummaryResult, UsersAccess } from '../users.types';
 
 @Injectable()
 export class GetUserDeletionSummaryAction {
@@ -14,14 +14,22 @@ export class GetUserDeletionSummaryAction {
   ) {}
 
   async execute(
-    actor: AuthUser,
+    access: UsersAccess,
     identifier: string,
   ): Promise<UserDeletionSummaryResult> {
     try {
+      if (!access.canManageAccounts) {
+        return {
+          status: 'error',
+          details: { code: 'forbidden' },
+          message: 'Admin access required',
+        };
+      }
+
       // Пользователь и счётчики всех списков должны относиться к одному снимку БД.
       return await this.db.transaction('REPEATABLE READ', async (manager) => {
         const target = await this.users.getDeletionTarget(
-          actor,
+          access,
           identifier,
           manager,
         );
@@ -33,13 +41,10 @@ export class GetUserDeletionSummaryAction {
           };
         }
 
-        const { books, movies, series, games } = await this.lists.countByUserId(
-          target.id,
-          manager,
-        );
+        const counts = await this.lists.countByUserId(target.id, manager);
         return {
           status: 'success',
-          details: { books, movies, series, games },
+          details: toUserDeletionSummaryDto(counts),
           message: 'Сводка удаления получена',
         };
       });

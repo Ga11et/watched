@@ -41,13 +41,24 @@ import { ListUsersQueryDto } from './dto/query/list-users-query.dto';
 import { UserDeletionSummaryDto } from './dto/response/user-deletion-summary.dto';
 import { UserDto } from './dto/response/user.dto';
 import {
-  adminOnlyGuard,
+  editUserGuard,
   emptyBodyGuard,
   jsonOnlyGuard,
-  userOrAdminGuard,
+  manageAccountsGuard,
+  usersAccessGuard,
 } from './users.guards';
 import { UsersService } from './users.service';
-import type { DeletionError } from './users.types';
+import type {
+  AccountManagementAccess,
+  DeletionError,
+  UserEditAccess,
+  UsersContext,
+} from './users.types';
+
+type UsersRequest = RequestWithUser & UsersContext;
+type EditUserRequest = RequestWithUser & UsersContext<UserEditAccess>;
+type ManageAccountsRequest = RequestWithUser &
+  UsersContext<AccountManagementAccess>;
 
 @ApiTags('users')
 @ApiBearerAuth()
@@ -62,6 +73,7 @@ import type { DeletionError } from './users.types';
   type: ApiErrorDto,
   description: 'Ошибка сервера',
 })
+@UseGuards(usersAccessGuard)
 @Controller('users')
 export class UsersController {
   constructor(
@@ -82,10 +94,10 @@ export class UsersController {
     description: 'Недопустимые параметры запроса',
   })
   findAll(
-    @Req() request: RequestWithUser,
+    @Req() { usersAccess }: UsersRequest,
     @Query() query: ListUsersQueryDto,
   ): Promise<UserDto[]> {
-    return this.users.findAll(request.user, query);
+    return this.users.findAll(usersAccess, query);
   }
 
   @Get(':identifier')
@@ -100,14 +112,14 @@ export class UsersController {
     description: 'Профиль не найден или скрыт',
   })
   findOne(
-    @Req() request: RequestWithUser,
+    @Req() { usersAccess }: UsersRequest,
     @Param() { identifier }: UserIdentifierParamsDto,
   ): Promise<UserDto> {
-    return this.users.findOne(request.user, identifier);
+    return this.users.findOne(usersAccess, identifier);
   }
 
   @Patch(':identifier')
-  @UseGuards(userOrAdminGuard, jsonOnlyGuard)
+  @UseGuards(editUserGuard, jsonOnlyGuard)
   @ApiOperation({
     summary: 'Обновить профиль',
     description:
@@ -140,15 +152,15 @@ export class UsersController {
       'Некорректные поля или итоговый профиль, логин или адрес уже занят',
   })
   update(
-    @Req() request: RequestWithUser,
+    @Req() { usersAccess }: EditUserRequest,
     @Param() { identifier }: UserIdentifierParamsDto,
     @Body() dto: UpdateUserDto,
   ): Promise<UserDto> {
-    return this.users.update(request.user, identifier, dto);
+    return this.users.update(usersAccess, identifier, dto);
   }
 
   @Patch(':identifier/role')
-  @UseGuards(adminOnlyGuard, jsonOnlyGuard)
+  @UseGuards(manageAccountsGuard, jsonOnlyGuard)
   @ApiOperation({
     summary: 'Изменить роль пользователя',
     description:
@@ -177,15 +189,15 @@ export class UsersController {
     description: 'Некорректная роль или итоговый профиль',
   })
   changeRole(
-    @Req() request: RequestWithUser,
+    @Req() { usersAccess }: ManageAccountsRequest,
     @Param() { identifier }: UserIdentifierParamsDto,
     @Body() dto: ChangeUserRoleDto,
   ): Promise<UserDto> {
-    return this.users.changeRole(request.user, identifier, dto.role);
+    return this.users.changeRole(usersAccess, identifier, dto.role);
   }
 
   @Patch(':identifier/deactivate')
-  @UseGuards(adminOnlyGuard, emptyBodyGuard)
+  @UseGuards(manageAccountsGuard, emptyBodyGuard)
   @ApiOperation({
     summary: 'Деактивировать пользователя',
     description:
@@ -210,14 +222,14 @@ export class UsersController {
     description: 'Передано тело запроса или профиль некорректен',
   })
   deactivate(
-    @Req() request: RequestWithUser,
+    @Req() { usersAccess }: ManageAccountsRequest,
     @Param() { identifier }: UserIdentifierParamsDto,
   ): Promise<UserDto> {
-    return this.users.deactivate(request.user, identifier);
+    return this.users.deactivate(usersAccess, identifier);
   }
 
   @Get(':identifier/deletion-summary')
-  @UseGuards(adminOnlyGuard)
+  @UseGuards(manageAccountsGuard)
   @ApiOperation({
     summary: 'Получить количество записей перед удалением пользователя',
     description:
@@ -234,10 +246,10 @@ export class UsersController {
     description: 'Нельзя запросить сводку для себя или общего гостя',
   })
   async getDeletionSummary(
-    @Req() request: RequestWithUser,
+    @Req() { usersAccess }: ManageAccountsRequest,
     @Param() { identifier }: UserIdentifierParamsDto,
   ): Promise<UserDeletionSummaryDto> {
-    const result = await this.deletionSummary.execute(request.user, identifier);
+    const result = await this.deletionSummary.execute(usersAccess, identifier);
     if (result.status === 'error') {
       this.throwDeletionError(result.details, result.message);
     }
@@ -245,7 +257,7 @@ export class UsersController {
   }
 
   @Delete(':identifier')
-  @UseGuards(adminOnlyGuard)
+  @UseGuards(manageAccountsGuard)
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
     summary: 'Удалить пользователя и его личные записи',
@@ -263,10 +275,10 @@ export class UsersController {
     description: 'Нельзя удалить себя или общего гостя',
   })
   async remove(
-    @Req() request: RequestWithUser,
+    @Req() { usersAccess }: ManageAccountsRequest,
     @Param() { identifier }: UserIdentifierParamsDto,
   ): Promise<void> {
-    const result = await this.deleteUser.execute(request.user, identifier);
+    const result = await this.deleteUser.execute(usersAccess, identifier);
     if (result.status === 'error') {
       this.throwDeletionError(result.details, result.message);
     }

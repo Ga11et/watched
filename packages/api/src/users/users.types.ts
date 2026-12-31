@@ -3,6 +3,26 @@ import type { UserDeletionSummaryDto } from './dto/response/user-deletion-summar
 import type { User } from './entities/user.entity';
 import type { UserRole } from './users.constants';
 
+export type UserEditScope = 'own' | 'any';
+
+export interface UsersAccess {
+  readonly actorId: string;
+  readonly readScope: 'active' | 'all';
+  readonly editScope: UserEditScope | null;
+  readonly canManageAccounts: boolean;
+}
+
+export type UserEditAccess = UsersAccess & {
+  readonly editScope: UserEditScope;
+};
+export type AccountManagementAccess = UsersAccess & {
+  readonly canManageAccounts: true;
+};
+
+export interface UsersContext<Access extends UsersAccess = UsersAccess> {
+  usersAccess: Access;
+}
+
 export type StoredUser = Pick<
   User,
   | 'id'
@@ -97,14 +117,14 @@ export type ActiveActorResult =
   | { readonly kind: 'unavailable' }
   | InternalError;
 
-type DeletionFailure = 'forbidden' | 'user_not_found' | 'self' | 'shared_guest';
+type DeletionFailure = 'user_not_found' | 'self' | 'shared_guest';
 
 export type DeletionTarget =
   | { readonly kind: 'allowed'; readonly id: string }
   | { readonly kind: DeletionFailure; readonly message: string };
 
 export interface DeletionError {
-  readonly code: DeletionFailure | 'internal_error';
+  readonly code: DeletionFailure | 'forbidden' | 'internal_error';
 }
 
 export type DeleteUserResult = Exclude<

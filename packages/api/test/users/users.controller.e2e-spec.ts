@@ -291,6 +291,7 @@ describe('UsersController (e2e)', () => {
       changing: await createActor(api, { username: 'live_changes' }),
       demoted: await admin('private_demotion'),
       formerAdmin: await admin('inactive_demotion'),
+      formerManager: await admin('management_demotion'),
       self: await admin('self_demotion'),
     };
   }
@@ -694,6 +695,12 @@ describe('UsersController (e2e)', () => {
       expect(response.body).toStrictEqual(ownProfile(personalGuest));
     });
 
+    it('не открывает чужой email по параметрам доступа из запроса', async () => {
+      await profile(active.id, actors.user)
+        .query({ actorId: active.id, readScope: 'all' })
+        .expect(200, publicProfile(active));
+    });
+
     it('возвращает общий гостевой профиль по логину guest', async () => {
       const response = await profile('guest', actors.guest).expect(200);
       expect(response.body).toStrictEqual({
@@ -1095,6 +1102,34 @@ describe('UsersController (e2e)', () => {
         violations: {},
       });
       await profile(invalidJson.id).expect(200, invalidJson);
+    });
+
+    const forgedAccess = prepareProfile('edit_forged_access');
+    it('отклоняет попытку передать права редактирования в теле PATCH', async () => {
+      await edit(
+        forgedAccess.id,
+        {
+          name: 'Подмена',
+          editScope: 'any',
+          usersAccess: { actorId: forgedAccess.id, editScope: 'any' },
+        },
+        actors.user,
+      ).expect(
+        422,
+        invalid({
+          editScope: 'property editScope should not exist',
+          usersAccess: 'property usersAccess should not exist',
+        }),
+      );
+      await profile(forgedAccess.id).expect(200, forgedAccess);
+    });
+
+    const forgedOwner = prepareProfile('edit_forged_owner');
+    it('не разрешает редактировать чужой профиль по правам из строки запроса', async () => {
+      await edit(forgedOwner.username, { name: 'Подмена' }, actors.user)
+        .query({ actorId: forgedOwner.id, editScope: 'any' })
+        .expect(403, cannotEdit);
+      await profile(forgedOwner.id).expect(200, forgedOwner);
     });
 
     const forbiddenFields = prepareProfile('forbidden_fields');
@@ -2075,6 +2110,18 @@ describe('UsersController (e2e)', () => {
         search: 'Northgate Hidden',
         isActive: false,
       }).expect(200, []);
+    });
+
+    const managed = prepareProfile('management_target');
+    it('закрывает удаление сразу после понижения администратора с прежним токеном', async () => {
+      const { formerManager } = roleActors;
+      await summary(managed.id, formerManager).expect(200, emptySummary);
+      await changeRole(formerManager.id, UserRole.USER).expect(200);
+      await summary(managed.id, formerManager).expect(403, adminRequired);
+      await remove(managed.id, formerManager)
+        .query({ canManageAccounts: true })
+        .expect(403, adminRequired);
+      await profile(managed.id).expect(200, managed);
     });
 
     it('разрешает администратору понизить себя и сразу отказывает в обратном повышении', async () => {

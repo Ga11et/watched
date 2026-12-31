@@ -1,9 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import type { AuthUser } from '../../auth/auth.types';
 import { UserListsForUsersService } from '../../user-lists/user-lists-for-users.service';
 import { UsersService } from '../users.service';
-import type { DeleteUserResult } from '../users.types';
+import type { DeleteUserResult, UsersAccess } from '../users.types';
 
 @Injectable()
 export class DeleteUserAction {
@@ -14,13 +13,21 @@ export class DeleteUserAction {
   ) {}
 
   async execute(
-    actor: AuthUser,
+    access: UsersAccess,
     identifier: string,
   ): Promise<DeleteUserResult> {
     try {
+      if (!access.canManageAccounts) {
+        return {
+          status: 'error',
+          details: { code: 'forbidden' },
+          message: 'Admin access required',
+        };
+      }
+
       return await this.db.transaction(async (manager) => {
         const target = await this.users.getDeletionTargetForUpdate(
-          actor,
+          access,
           identifier,
           manager,
         );

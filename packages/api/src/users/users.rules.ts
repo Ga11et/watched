@@ -1,5 +1,5 @@
 import { isEmail } from 'class-validator';
-import type { TakenIdentifiers, UserProfile } from './users.types';
+import type { StoredUser, TakenIdentifiers, UserProfile } from './users.types';
 
 export function normalizeUser(
   fields: Partial<UserProfile>,
@@ -47,4 +47,14 @@ export function identifierViolations(
     ...(taken.username && { username: 'Username already exists' }),
     ...(taken.email && { email: 'Email already exists' }),
   };
+}
+
+export function hasUserChanges(current: StoredUser, next: StoredUser): boolean {
+  return (
+    next.name !== current.name ||
+    next.username !== current.username ||
+    next.email !== current.email ||
+    next.role !== current.role ||
+    next.isActive !== current.isActive
+  );
 }
