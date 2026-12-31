@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { UsersAuthService } from '../../users/users-auth.service';
+import { UsersForAuthService } from '../../users/users-for-auth.service';
 import { toAuthUserDto } from '../../users/users.mapper';
 import type { RegisterUserInput } from '../../users/users.types';
 import type { RegisterUserResult } from '../auth.types';
@@ -16,7 +16,7 @@ class InvalidRegistration extends Error {
 export class RegisterUserAction {
   constructor(
     private readonly db: DataSource,
-    private readonly users: UsersAuthService,
+    private readonly users: UsersForAuthService,
     private readonly jwt: JwtService,
   ) {}
 

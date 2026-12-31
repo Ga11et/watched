@@ -17,7 +17,7 @@ import type {
 } from './users.types';
 
 @Injectable()
-export class UsersAuthService {
+export class UsersForAuthService {
   constructor(private readonly users: UsersRepository) {}
 
   private profile(user: StoredUser): UserForAuth {

@@ -5,7 +5,7 @@ import { DeleteUserAction } from './actions/delete-user.action';
 import { GetUserDeletionSummaryAction } from './actions/get-user-deletion-summary.action';
 import { CurrentUserController } from './current-user.controller';
 import { User } from './entities/user.entity';
-import { UsersAuthService } from './users-auth.service';
+import { UsersForAuthService } from './users-for-auth.service';
 import { UsersController } from './users.controller';
 import { UsersRepository } from './users.repository';
 import { UsersService } from './users.service';
@@ -16,10 +16,10 @@ import { UsersService } from './users.service';
   providers: [
     UsersRepository,
     UsersService,
-    UsersAuthService,
+    UsersForAuthService,
     GetUserDeletionSummaryAction,
     DeleteUserAction,
   ],
-  exports: [UsersAuthService],
+  exports: [UsersForAuthService],
 })
 export class UsersModule {}

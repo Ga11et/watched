@@ -4,7 +4,7 @@ import { UserListsRepository } from './user-lists.repository';
 import type { UserListCounts } from './user-lists.types';
 
 @Injectable()
-export class UserListsOwnerService {
+export class UserListsForUsersService {
   constructor(private readonly lists: UserListsRepository) {}
 
   async countByUserId(

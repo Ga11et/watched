@@ -2,7 +2,7 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { UserListsController } from './user-lists.controller';
 import { UserListsService } from './user-lists.service';
-import { UserListsOwnerService } from './user-lists-owner.service';
+import { UserListsForUsersService } from './user-lists-for-users.service';
 import { UserListsRepository } from './user-lists.repository';
 import { RolesGuard } from '../auth/roles.guard';
 import { UserBook } from './entities/user-book.entity';
@@ -30,8 +30,8 @@ import { Movie } from '../movies/entities/movie.entity';
     UserListsService,
     RolesGuard,
     UserListsRepository,
-    UserListsOwnerService,
+    UserListsForUsersService,
   ],
-  exports: [UserListsOwnerService],
+  exports: [UserListsForUsersService],
 })
 export class UserListsModule {}

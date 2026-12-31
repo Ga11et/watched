@@ -18,13 +18,13 @@ import type { Response } from 'express';
 import type { RequestWithUser } from '../auth/auth.types';
 import { ApiErrorDto } from '../common/dto/response/api-error.dto';
 import { AuthUserDto } from './dto/response/auth-user.dto';
-import { UsersAuthService } from './users-auth.service';
+import { UsersForAuthService } from './users-for-auth.service';
 import { toAuthUserDto } from './users.mapper';
 
 @ApiTags('auth')
 @Controller('auth')
 export class CurrentUserController {
-  constructor(private readonly users: UsersAuthService) {}
+  constructor(private readonly users: UsersForAuthService) {}
 
   @Get('me')
   @ApiBearerAuth()

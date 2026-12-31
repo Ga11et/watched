@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { UsersAuthService } from '../../users/users-auth.service';
+import { UsersForAuthService } from '../../users/users-for-auth.service';
 import type { ResolveSessionResult } from '../auth.types';
 import { JwtService } from '../jwt.service';
 
@@ -7,7 +7,7 @@ import { JwtService } from '../jwt.service';
 export class ResolveSessionAction {
   constructor(
     private readonly jwt: JwtService,
-    private readonly users: UsersAuthService,
+    private readonly users: UsersForAuthService,
   ) {}
 
   async execute(token: string): Promise<ResolveSessionResult> {

@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import type { AuthUser } from '../../auth/auth.types';
-import { UserListsOwnerService } from '../../user-lists/user-lists-owner.service';
+import { UserListsForUsersService } from '../../user-lists/user-lists-for-users.service';
 import { UsersService } from '../users.service';
 import type { DeleteUserResult } from '../users.types';
 
@@ -10,7 +10,7 @@ export class DeleteUserAction {
   constructor(
     private readonly db: DataSource,
     private readonly users: UsersService,
-    private readonly lists: UserListsOwnerService,
+    private readonly lists: UserListsForUsersService,
   ) {}
 
   async execute(

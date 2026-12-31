@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { UsersAuthService } from '../../users/users-auth.service';
+import { UsersForAuthService } from '../../users/users-for-auth.service';
 import { toAuthUserDto } from '../../users/users.mapper';
 import type { LoginAsGuestResult } from '../auth.types';
 import { JwtService } from '../jwt.service';
@@ -7,7 +7,7 @@ import { JwtService } from '../jwt.service';
 @Injectable()
 export class LoginAsGuestAction {
   constructor(
-    private readonly users: UsersAuthService,
+    private readonly users: UsersForAuthService,
     private readonly jwt: JwtService,
   ) {}
 
