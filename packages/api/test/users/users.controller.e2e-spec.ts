@@ -424,6 +424,32 @@ describe('UsersController (e2e)', () => {
     expect(await read(original.id)).toStrictEqual(response.body);
   }
 
+  function checksUpdateRollback(
+    username: string,
+    send: (id: string) => request.Test,
+  ) {
+    const target = prepareProfile(username);
+    it('сохраняет прежний профиль при отказе PostgreSQL на коммите', async () => {
+      // Прежние строки остаются допустимыми, новое updatedAt отклоняется на COMMIT.
+      await api.db.query(
+        'CREATE TABLE test_update (stamp timestamp PRIMARY KEY)',
+      );
+      try {
+        await api.db.query(`ALTER TABLE "user" ADD CONSTRAINT test_update_stamp
+          FOREIGN KEY ("updatedAt") REFERENCES test_update (stamp)
+          DEFERRABLE INITIALLY DEFERRED NOT VALID`);
+        await send(target.id).expect(500, error(500, 'Internal server error'));
+        await profile(target.id).expect(200, target);
+      } finally {
+        await api.db.query(
+          'ALTER TABLE "user" DROP CONSTRAINT IF EXISTS test_update_stamp',
+        );
+        await api.db.query('DROP TABLE test_update');
+      }
+      await send(target.id).expect(200);
+    });
+  }
+
   function requiresSession(send: () => request.Test) {
     it('возвращает 401 без токена', async () => {
       await send().expect('WWW-Authenticate', 'Bearer').expect(401, noToken);
@@ -1009,6 +1035,9 @@ describe('UsersController (e2e)', () => {
   });
 
   describe('PATCH /users/:identifier', () => {
+    checksUpdateRollback('profile_commit_failure', (id) =>
+      edit(id, { name: 'Новое имя' }),
+    );
     const unauthorized = prepareProfile('edit_unauthorized');
     const invalidStored = prepareProfile('old-username');
     const recipient = prepareProfile('login_recipient');
@@ -1928,6 +1957,9 @@ describe('UsersController (e2e)', () => {
   }
 
   describe('PATCH /users/:identifier/role', () => {
+    checksUpdateRollback('role_commit_failure', (id) =>
+      changeRole(id, UserRole.ADMIN),
+    );
     const roleTarget = prepareProfile('role_target');
     const invalidRole = invalid({
       role: 'role must be one of the following values: ADMIN, USER, GUEST',
@@ -2145,6 +2177,7 @@ describe('UsersController (e2e)', () => {
   });
 
   describe('PATCH /users/:identifier/deactivate', () => {
+    checksUpdateRollback('deactivate_commit_failure', (id) => deactivate(id));
     const target = prepareProfile('deactivation');
     const invalidStored = prepareProfile('legacy-inactive');
     const fixed = prepareProfile('fix-deactivation');

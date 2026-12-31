@@ -2,7 +2,20 @@ import type { UserListCounts } from '../user-lists/user-lists.types';
 import type { AuthUserDto } from './dto/response/auth-user.dto';
 import type { UserDeletionSummaryDto } from './dto/response/user-deletion-summary.dto';
 import type { UserDto } from './dto/response/user.dto';
-import type { StoredUser, UserForAuth } from './users.types';
+import type { StoredUser, UserAccount } from './users.types';
+
+export function toUserAccount(user: StoredUser): UserAccount {
+  return {
+    id: user.id,
+    name: user.name,
+    username: user.username,
+    email: user.email,
+    role: user.role,
+    isActive: user.isActive,
+    createdAt: user.createdAt,
+    updatedAt: user.updatedAt,
+  };
+}
 
 function profileFields(user: StoredUser) {
   return {
@@ -23,7 +36,7 @@ export function toUserDto(user: StoredUser, includeEmail: boolean): UserDto {
   };
 }
 
-export function toAuthUserDto(user: UserForAuth): AuthUserDto {
+export function toAuthUserDto(user: UserAccount): AuthUserDto {
   return {
     ...profileFields(user),
     email: user.email,

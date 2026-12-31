@@ -4,7 +4,7 @@ import type { ResolveSessionResult } from '../auth.types';
 import { JwtService } from '../jwt.service';
 
 @Injectable()
-export class ResolveSessionAction {
+export class ResolveSessionQuery {
   constructor(
     private readonly jwt: JwtService,
     private readonly users: UsersForAuthService,

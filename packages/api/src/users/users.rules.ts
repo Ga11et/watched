@@ -1,5 +1,18 @@
 import { isEmail } from 'class-validator';
-import type { StoredUser, TakenIdentifiers, UserProfile } from './users.types';
+import type {
+  CreateUserInput,
+  StoredUser,
+  TakenIdentifiers,
+  UserProfile,
+} from './users.types';
+
+export function newUserProfile(input: CreateUserInput): UserProfile {
+  return {
+    name: input.name.trim(),
+    username: input.username?.trim() || null,
+    email: input.email?.trim() || null,
+  };
+}
 
 export function normalizeUser(
   fields: Partial<UserProfile>,
@@ -37,6 +50,15 @@ export function validateUser(user: UserProfile): Record<string, string> {
     violations.email = 'Username or email is required';
   }
 
+  return violations;
+}
+
+export function validateNewUser(
+  profile: UserProfile,
+  password: string,
+): Record<string, string> {
+  const violations = validateUser(profile);
+  if (!password.trim()) violations.password = 'Password is required';
   return violations;
 }
 

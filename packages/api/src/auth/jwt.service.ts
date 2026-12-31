@@ -6,7 +6,7 @@ import jwt, {
   TokenExpiredError,
 } from 'jsonwebtoken';
 import { isUuid } from '../common/utils/uuid.util';
-import type { UserForAuth } from '../users/users.types';
+import type { UserAccount } from '../users/users.types';
 import type { JwtPayload, VerifyTokenResult } from './auth.types';
 
 interface GenerateTokenOptions {
@@ -34,7 +34,7 @@ export class JwtService {
   }
 
   generateToken(
-    user: Pick<UserForAuth, 'id' | 'username' | 'name' | 'role'>,
+    user: Pick<UserAccount, 'id' | 'username' | 'name' | 'role'>,
     options?: GenerateTokenOptions,
   ): string {
     const payload: JwtPayload = {

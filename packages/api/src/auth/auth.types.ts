@@ -1,5 +1,6 @@
 import type { Request } from 'express';
 import type { ActionResult } from '../common/action.types';
+import type { QueryResult } from '../common/query.types';
 import type { UserRole } from '../users/users.constants';
 import type { ActiveActor } from '../users/users.types';
 import type { AuthResponseDto } from './dto/response/auth-response.dto';
@@ -49,10 +50,7 @@ export type LoginAsGuestResult = Exclude<
   { status: 'skip' }
 >;
 
-export type ResolveSessionResult = Exclude<
-  ActionResult<
-    AuthUser,
-    { readonly code: 'invalid' | 'expired' | 'unavailable' | 'internal_error' }
-  >,
-  { status: 'skip' }
+export type ResolveSessionResult = QueryResult<
+  AuthUser,
+  { readonly code: 'invalid' | 'expired' | 'unavailable' | 'internal_error' }
 >;

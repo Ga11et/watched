@@ -3,9 +3,9 @@ import { UsersModule } from '../users/users.module';
 import { LoginAsGuestAction } from './actions/login-as-guest.action';
 import { LoginAction } from './actions/login.action';
 import { RegisterUserAction } from './actions/register-user.action';
-import { ResolveSessionAction } from './actions/resolve-session.action';
 import { AuthController } from './auth.controller';
 import { JwtService } from './jwt.service';
+import { ResolveSessionQuery } from './queries/resolve-session.query';
 
 @Module({
   imports: [UsersModule],
@@ -15,8 +15,8 @@ import { JwtService } from './jwt.service';
     RegisterUserAction,
     LoginAction,
     LoginAsGuestAction,
-    ResolveSessionAction,
+    ResolveSessionQuery,
   ],
-  exports: [ResolveSessionAction],
+  exports: [ResolveSessionQuery],
 })
 export class AuthModule {}

@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { UsersForAuthService } from '../../users/users-for-auth.service';
+import { CreateUserAction } from '../../users/actions/create-user.action';
 import { toAuthUserDto } from '../../users/users.mapper';
-import type { RegisterUserInput } from '../../users/users.types';
+import type { CreateUserInput } from '../../users/users.types';
 import type { RegisterUserResult } from '../auth.types';
 import { JwtService } from '../jwt.service';
 
@@ -16,26 +16,26 @@ class InvalidRegistration extends Error {
 export class RegisterUserAction {
   constructor(
     private readonly db: DataSource,
-    private readonly users: UsersForAuthService,
+    private readonly createUser: CreateUserAction,
     private readonly jwt: JwtService,
   ) {}
 
-  async execute(input: RegisterUserInput): Promise<RegisterUserResult> {
+  async execute(input: CreateUserInput): Promise<RegisterUserResult> {
     try {
       return await this.db.transaction(async (manager) => {
-        const result = await this.users.register(input, manager);
-        if (result.kind === 'invalid') {
-          throw new InvalidRegistration(result.violations);
-        }
-        if (result.kind === 'internal_error') {
-          throw new Error('Не удалось создать пользователя');
+        const result = await this.createUser.execute(input, manager);
+        if (result.status === 'error') {
+          if (result.details.code === 'invalid') {
+            throw new InvalidRegistration(result.details.violations);
+          }
+          throw new Error(result.message);
         }
 
         return {
           status: 'success',
           details: {
-            token: this.jwt.generateToken(result.user),
-            user: toAuthUserDto(result.user),
+            token: this.jwt.generateToken(result.details),
+            user: toAuthUserDto(result.details),
           },
           message: 'Пользователь зарегистрирован',
         };

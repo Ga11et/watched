@@ -6,7 +6,7 @@ import { UsersService } from '../users.service';
 import type { UserDeletionSummaryResult, UsersAccess } from '../users.types';
 
 @Injectable()
-export class GetUserDeletionSummaryAction {
+export class GetUserDeletionSummaryQuery {
   constructor(
     private readonly db: DataSource,
     private readonly users: UsersService,

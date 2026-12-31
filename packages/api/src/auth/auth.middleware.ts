@@ -5,12 +5,12 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import type { NextFunction, Request, Response } from 'express';
-import { ResolveSessionAction } from './actions/resolve-session.action';
 import type { AuthUser } from './auth.types';
+import { ResolveSessionQuery } from './queries/resolve-session.query';
 
 @Injectable()
 export class AuthMiddleware implements NestMiddleware {
-  constructor(private readonly resolveSession: ResolveSessionAction) {}
+  constructor(private readonly resolveSession: ResolveSessionQuery) {}
 
   async use(
     request: Request & { user?: AuthUser },

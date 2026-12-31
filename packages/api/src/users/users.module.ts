@@ -1,10 +1,14 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { UserListsModule } from '../user-lists/user-lists.module';
+import { ChangeUserRoleAction } from './actions/change-user-role.action';
+import { CreateUserAction } from './actions/create-user.action';
+import { DeactivateUserAction } from './actions/deactivate-user.action';
 import { DeleteUserAction } from './actions/delete-user.action';
-import { GetUserDeletionSummaryAction } from './actions/get-user-deletion-summary.action';
+import { UpdateUserAction } from './actions/update-user.action';
 import { CurrentUserController } from './current-user.controller';
 import { User } from './entities/user.entity';
+import { GetUserDeletionSummaryQuery } from './queries/get-user-deletion-summary.query';
 import { UsersForAuthService } from './users-for-auth.service';
 import { UsersController } from './users.controller';
 import { UsersRepository } from './users.repository';
@@ -17,9 +21,13 @@ import { UsersService } from './users.service';
     UsersRepository,
     UsersService,
     UsersForAuthService,
-    GetUserDeletionSummaryAction,
+    CreateUserAction,
+    UpdateUserAction,
+    ChangeUserRoleAction,
+    DeactivateUserAction,
+    GetUserDeletionSummaryQuery,
     DeleteUserAction,
   ],
-  exports: [UsersForAuthService],
+  exports: [UsersForAuthService, CreateUserAction],
 })
 export class UsersModule {}

@@ -13,6 +13,7 @@ import {
   Patch,
   Query,
   Req,
+  UnprocessableEntityException,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -32,14 +33,17 @@ import {
 } from '@nestjs/swagger';
 import type { RequestWithUser } from '../auth/auth.types';
 import { ApiErrorDto } from '../common/dto/response/api-error.dto';
+import { ChangeUserRoleAction } from './actions/change-user-role.action';
+import { DeactivateUserAction } from './actions/deactivate-user.action';
 import { DeleteUserAction } from './actions/delete-user.action';
-import { GetUserDeletionSummaryAction } from './actions/get-user-deletion-summary.action';
+import { UpdateUserAction } from './actions/update-user.action';
 import { ChangeUserRoleDto } from './dto/body/change-user-role.dto';
 import { UpdateUserDto } from './dto/body/update-user.dto';
 import { UserIdentifierParamsDto } from './dto/params/user-identifier-params.dto';
 import { ListUsersQueryDto } from './dto/query/list-users-query.dto';
 import { UserDeletionSummaryDto } from './dto/response/user-deletion-summary.dto';
 import { UserDto } from './dto/response/user.dto';
+import { GetUserDeletionSummaryQuery } from './queries/get-user-deletion-summary.query';
 import {
   editUserGuard,
   emptyBodyGuard,
@@ -50,8 +54,11 @@ import {
 import { UsersService } from './users.service';
 import type {
   AccountManagementAccess,
-  DeletionError,
+  ChangeUserRoleResult,
+  DeactivateUserResult,
+  UpdateUserResult,
   UserEditAccess,
+  UserOperationError,
   UsersContext,
 } from './users.types';
 
@@ -78,7 +85,10 @@ type ManageAccountsRequest = RequestWithUser &
 export class UsersController {
   constructor(
     private readonly users: UsersService,
-    private readonly deletionSummary: GetUserDeletionSummaryAction,
+    private readonly updateUser: UpdateUserAction,
+    private readonly changeUserRole: ChangeUserRoleAction,
+    private readonly deactivateUser: DeactivateUserAction,
+    private readonly deletionSummary: GetUserDeletionSummaryQuery,
     private readonly deleteUser: DeleteUserAction,
   ) {}
 
@@ -151,12 +161,13 @@ export class UsersController {
     description:
       'Некорректные поля или итоговый профиль, логин или адрес уже занят',
   })
-  update(
+  async update(
     @Req() { usersAccess }: EditUserRequest,
     @Param() { identifier }: UserIdentifierParamsDto,
     @Body() dto: UpdateUserDto,
   ): Promise<UserDto> {
-    return this.users.update(usersAccess, identifier, dto);
+    const result = await this.updateUser.execute(usersAccess, identifier, dto);
+    return this.changedUser(result);
   }
 
   @Patch(':identifier/role')
@@ -188,12 +199,17 @@ export class UsersController {
     type: ApiErrorDto,
     description: 'Некорректная роль или итоговый профиль',
   })
-  changeRole(
+  async changeRole(
     @Req() { usersAccess }: ManageAccountsRequest,
     @Param() { identifier }: UserIdentifierParamsDto,
     @Body() dto: ChangeUserRoleDto,
   ): Promise<UserDto> {
-    return this.users.changeRole(usersAccess, identifier, dto.role);
+    const result = await this.changeUserRole.execute(
+      usersAccess,
+      identifier,
+      dto.role,
+    );
+    return this.changedUser(result);
   }
 
   @Patch(':identifier/deactivate')
@@ -221,11 +237,12 @@ export class UsersController {
     type: ApiErrorDto,
     description: 'Передано тело запроса или профиль некорректен',
   })
-  deactivate(
+  async deactivate(
     @Req() { usersAccess }: ManageAccountsRequest,
     @Param() { identifier }: UserIdentifierParamsDto,
   ): Promise<UserDto> {
-    return this.users.deactivate(usersAccess, identifier);
+    const result = await this.deactivateUser.execute(usersAccess, identifier);
+    return this.changedUser(result);
   }
 
   @Get(':identifier/deletion-summary')
@@ -251,7 +268,7 @@ export class UsersController {
   ): Promise<UserDeletionSummaryDto> {
     const result = await this.deletionSummary.execute(usersAccess, identifier);
     if (result.status === 'error') {
-      this.throwDeletionError(result.details, result.message);
+      this.throwUserError(result.details, result.message);
     }
     return result.details;
   }
@@ -280,11 +297,23 @@ export class UsersController {
   ): Promise<void> {
     const result = await this.deleteUser.execute(usersAccess, identifier);
     if (result.status === 'error') {
-      this.throwDeletionError(result.details, result.message);
+      this.throwUserError(result.details, result.message);
     }
   }
 
-  private throwDeletionError({ code }: DeletionError, message: string): never {
+  private changedUser(
+    result: UpdateUserResult | ChangeUserRoleResult | DeactivateUserResult,
+  ): UserDto {
+    if (result.status === 'success') return result.details;
+    if (result.details.code === 'invalid') {
+      throw new UnprocessableEntityException({
+        violations: result.details.violations,
+      });
+    }
+    this.throwUserError(result.details, result.message);
+  }
+
+  private throwUserError({ code }: UserOperationError, message: string): never {
     switch (code) {
       case 'forbidden':
         throw new ForbiddenException(message);

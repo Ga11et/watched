@@ -1,38 +1,34 @@
-import {
-  ConflictException,
-  ForbiddenException,
-  Injectable,
-  NotFoundException,
-  UnprocessableEntityException,
-} from '@nestjs/common';
-import { DataSource, type EntityManager } from 'typeorm';
-import type { UpdateUserDto } from './dto/body/update-user.dto';
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { hash } from 'bcryptjs';
+import type { EntityManager } from 'typeorm';
 import type { ListUsersQueryDto } from './dto/query/list-users-query.dto';
 import type { UserDto } from './dto/response/user.dto';
-import { GUEST_USER_ID, type UserRole } from './users.constants';
-import { toUserDto } from './users.mapper';
+import { GUEST_USER_ID, UserRole } from './users.constants';
+import { toUserAccount, toUserDto } from './users.mapper';
 import { UsersRepository } from './users.repository';
 import {
   hasUserChanges,
   identifierViolations,
-  normalizeUser,
   validateUser,
 } from './users.rules';
 import type {
   AccountManagementAccess,
+  ChangeTarget,
   DeletionTarget,
+  SaveChangesResult,
   StoredUser,
+  UserAccount,
   UserChanges,
   UserEditAccess,
+  UserProfile,
   UsersAccess,
 } from './users.types';
 
+const notFound = { kind: 'user_not_found', message: 'User not found' } as const;
+
 @Injectable()
 export class UsersService {
-  constructor(
-    private readonly users: UsersRepository,
-    private readonly db: DataSource,
-  ) {}
+  constructor(private readonly users: UsersRepository) {}
 
   async findAll(
     access: UsersAccess,
@@ -58,11 +54,8 @@ export class UsersService {
   private visibleUser(
     user: StoredUser | null,
     access: UsersAccess,
-  ): StoredUser {
-    if (!user || (!user.isActive && access.readScope !== 'all')) {
-      throw new NotFoundException('User not found');
-    }
-    return user;
+  ): StoredUser | null {
+    return user && (user.isActive || access.readScope === 'all') ? user : null;
   }
 
   async findOne(access: UsersAccess, identifier: string): Promise<UserDto> {
@@ -70,89 +63,119 @@ export class UsersService {
       await this.users.findByIdentifier(identifier),
       access,
     );
+    if (!user) throw new NotFoundException(notFound.message);
     return toUserDto(user, this.canReadEmail(access, user));
   }
 
-  update(
-    editor: UserEditAccess,
-    identifier: string,
-    dto: UpdateUserDto,
-  ): Promise<UserDto> {
-    return this.changeUser(editor, identifier, (user) => {
-      if (editor.editScope === 'own' && editor.actorId !== user.id) {
-        throw new ForbiddenException('Cannot edit this user');
-      }
-      if (user.id === GUEST_USER_ID) {
-        throw new ConflictException('Cannot edit guest account');
-      }
-      return normalizeUser(dto);
-    });
+  async saveNewAccount(
+    profile: UserProfile,
+    password: string,
+    manager: EntityManager,
+  ): Promise<UserAccount> {
+    const user = await this.users.create(
+      {
+        ...profile,
+        passwordHash: await hash(password, 10),
+        role: UserRole.USER,
+        isActive: true,
+      },
+      manager,
+    );
+    return toUserAccount(user);
   }
 
-  changeRole(
-    access: AccountManagementAccess,
-    identifier: string,
-    role: UserRole,
-  ): Promise<UserDto> {
-    return this.changeUser(access, identifier, (user) => {
-      if (user.id === GUEST_USER_ID) {
-        throw new ConflictException('Cannot change guest account role');
-      }
-      return { role };
-    });
+  async checkIdentifiers(
+    profile: UserProfile,
+    manager: EntityManager,
+    current?: StoredUser,
+  ): Promise<Record<string, string> | null> {
+    const taken = await this.users.takenIdentifiers(profile, manager, current);
+    return taken.username || taken.email ? identifierViolations(taken) : null;
   }
 
-  deactivate(
-    access: AccountManagementAccess,
-    identifier: string,
-  ): Promise<UserDto> {
-    return this.changeUser(access, identifier, (user) => {
-      if (user.id === access.actorId) {
-        throw new ConflictException('Cannot deactivate self');
-      }
-      return { isActive: false };
-    });
+  uniqueViolations(error: unknown): Record<string, string> | null {
+    const conflict = this.users.uniqueConflict(error);
+    return conflict ? identifierViolations(conflict) : null;
   }
 
-  private async changeUser(
+  private async findVisibleForUpdate(
     access: UsersAccess,
     identifier: string,
-    getChanges: (user: StoredUser) => UserChanges,
-  ): Promise<UserDto> {
-    try {
-      return await this.db.transaction(async (manager) => {
-        const user = await this.users.findByIdentifierForUpdate(
-          identifier,
-          manager,
-        );
-        const current = this.visibleUser(user, access);
-        const changes = getChanges(current);
-        const next = { ...current, ...changes };
-        const violations = validateUser(next);
-        if (Object.keys(violations).length) {
-          throw new UnprocessableEntityException({ violations });
-        }
+    manager: EntityManager,
+  ) {
+    const user = await this.users.findByIdentifierForUpdate(
+      identifier,
+      manager,
+    );
+    return this.visibleUser(user, access);
+  }
 
-        const taken = await this.users.takenIdentifiers(next, manager, current);
-        if (taken.username || taken.email) {
-          throw new UnprocessableEntityException({
-            violations: identifierViolations(taken),
-          });
-        }
-
-        // Повторная запись прежних значений сохраняет updatedAt.
-        const saved = hasUserChanges(current, next)
-          ? await this.users.update(current.id, changes, manager)
-          : current;
-        return toUserDto(saved, this.canReadEmail(access, saved));
-      });
-    } catch (error: unknown) {
-      const conflict = this.users.uniqueConflict(error);
-      if (!conflict) throw error;
-      throw new UnprocessableEntityException({
-        violations: identifierViolations(conflict),
-      });
+  async getEditTargetForUpdate(
+    editor: UserEditAccess,
+    identifier: string,
+    manager: EntityManager,
+  ): Promise<ChangeTarget<'forbidden' | 'shared_guest'>> {
+    const user = await this.findVisibleForUpdate(editor, identifier, manager);
+    if (!user) return notFound;
+    if (editor.editScope === 'own' && editor.actorId !== user.id) {
+      return { kind: 'forbidden', message: 'Cannot edit this user' };
     }
+    if (user.id === GUEST_USER_ID) {
+      return { kind: 'shared_guest', message: 'Cannot edit guest account' };
+    }
+    return { kind: 'allowed', user };
+  }
+
+  async getRoleChangeTargetForUpdate(
+    access: AccountManagementAccess,
+    identifier: string,
+    manager: EntityManager,
+  ): Promise<ChangeTarget<'shared_guest'>> {
+    const user = await this.findVisibleForUpdate(access, identifier, manager);
+    if (!user) return notFound;
+    if (user.id === GUEST_USER_ID) {
+      return {
+        kind: 'shared_guest',
+        message: 'Cannot change guest account role',
+      };
+    }
+    return { kind: 'allowed', user };
+  }
+
+  async getDeactivationTargetForUpdate(
+    access: AccountManagementAccess,
+    identifier: string,
+    manager: EntityManager,
+  ): Promise<ChangeTarget<'self'>> {
+    const user = await this.findVisibleForUpdate(access, identifier, manager);
+    if (!user) return notFound;
+    if (user.id === access.actorId) {
+      return { kind: 'self', message: 'Cannot deactivate self' };
+    }
+    return { kind: 'allowed', user };
+  }
+
+  async saveChanges(
+    access: UsersAccess,
+    current: StoredUser,
+    changes: UserChanges,
+    manager: EntityManager,
+  ): Promise<SaveChangesResult> {
+    const next = { ...current, ...changes };
+    const violations = validateUser(next);
+    if (Object.keys(violations).length) return { kind: 'invalid', violations };
+
+    const taken = await this.checkIdentifiers(next, manager, current);
+    if (taken) return { kind: 'invalid', violations: taken };
+
+    // Повторная запись прежних значений сохраняет updatedAt.
+    const saved = hasUserChanges(current, next)
+      ? await this.users.update(current.id, changes, manager)
+      : current;
+    return {
+      kind: 'saved',
+      user: toUserDto(saved, this.canReadEmail(access, saved)),
+    };
   }
 
   async getDeletionTarget(
@@ -180,7 +203,7 @@ export class UsersService {
     access: UsersAccess,
     user: StoredUser | null,
   ): DeletionTarget {
-    if (!user) return { kind: 'user_not_found', message: 'User not found' };
+    if (!user) return notFound;
     if (user.id === access.actorId) {
       return { kind: 'self', message: 'Cannot delete self' };
     }

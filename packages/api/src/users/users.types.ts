@@ -1,5 +1,7 @@
 import type { ActionResult } from '../common/action.types';
+import type { QueryResult } from '../common/query.types';
 import type { UserDeletionSummaryDto } from './dto/response/user-deletion-summary.dto';
+import type { UserDto } from './dto/response/user.dto';
 import type { User } from './entities/user.entity';
 import type { UserRole } from './users.constants';
 
@@ -57,7 +59,7 @@ export interface TakenIdentifiers {
   readonly email: boolean;
 }
 
-export interface RegisterUserInput {
+export interface CreateUserInput {
   readonly name: string;
   readonly username?: string | null;
   readonly email?: string | null;
@@ -69,7 +71,7 @@ export interface LoginUserInput {
   readonly password: string;
 }
 
-export interface UserForAuth extends UserProfile {
+export interface UserAccount extends UserProfile {
   readonly id: string;
   readonly role: UserRole;
   readonly isActive: boolean;
@@ -84,20 +86,25 @@ export interface ActiveActor {
 
 interface AuthProfileSuccess {
   readonly kind: 'success';
-  readonly user: UserForAuth;
+  readonly user: UserAccount;
 }
 
 interface InternalError {
   readonly kind: 'internal_error';
 }
 
-export type RegisterUserResult =
-  | AuthProfileSuccess
-  | {
-      readonly kind: 'invalid';
-      readonly violations: Readonly<Record<string, string>>;
-    }
-  | InternalError;
+interface InvalidUserFields {
+  readonly code: 'invalid';
+  readonly violations: Readonly<Record<string, string>>;
+}
+
+export type CreateUserResult = Exclude<
+  ActionResult<
+    UserAccount,
+    InvalidUserFields | { readonly code: 'internal_error' }
+  >,
+  { status: 'skip' }
+>;
 
 export type LoginUserResult =
   | AuthProfileSuccess
@@ -117,22 +124,47 @@ export type ActiveActorResult =
   | { readonly kind: 'unavailable' }
   | InternalError;
 
-type DeletionFailure = 'user_not_found' | 'self' | 'shared_guest';
+type UserConflict = 'shared_guest' | 'self';
 
-export type DeletionTarget =
-  | { readonly kind: 'allowed'; readonly id: string }
-  | { readonly kind: DeletionFailure; readonly message: string };
-
-export interface DeletionError {
-  readonly code: DeletionFailure | 'forbidden' | 'internal_error';
+export interface UserOperationError<
+  Conflict extends UserConflict = UserConflict,
+> {
+  readonly code: 'forbidden' | 'user_not_found' | Conflict | 'internal_error';
 }
 
-export type DeleteUserResult = Exclude<
-  ActionResult<readonly [], DeletionError>,
+export type ChangeTarget<Denial extends UserConflict | 'forbidden'> =
+  | { readonly kind: 'allowed'; readonly user: StoredUser }
+  | { readonly kind: 'user_not_found' | Denial; readonly message: string };
+
+export type SaveChangesResult =
+  | { readonly kind: 'saved'; readonly user: UserDto }
+  | {
+      readonly kind: 'invalid';
+      readonly violations: Readonly<Record<string, string>>;
+    };
+
+type UserChangeResult<Conflict extends UserConflict> = Exclude<
+  ActionResult<UserDto, InvalidUserFields | UserOperationError<Conflict>>,
   { status: 'skip' }
 >;
 
-export type UserDeletionSummaryResult = Exclude<
-  ActionResult<UserDeletionSummaryDto, DeletionError>,
+export type UpdateUserResult = UserChangeResult<'shared_guest'>;
+export type ChangeUserRoleResult = UserChangeResult<'shared_guest'>;
+export type DeactivateUserResult = UserChangeResult<'self'>;
+
+export type DeletionTarget =
+  | { readonly kind: 'allowed'; readonly id: string }
+  | {
+      readonly kind: 'user_not_found' | UserConflict;
+      readonly message: string;
+    };
+
+export type DeleteUserResult = Exclude<
+  ActionResult<readonly [], UserOperationError>,
   { status: 'skip' }
+>;
+
+export type UserDeletionSummaryResult = QueryResult<
+  UserDeletionSummaryDto,
+  UserOperationError
 >;
