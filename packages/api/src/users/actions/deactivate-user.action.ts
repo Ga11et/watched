@@ -1,10 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { UsersService } from '../users.service';
-import type {
-  AccountManagementAccess,
-  DeactivateUserResult,
-} from '../users.types';
+import type { DeactivateUserInput, DeactivateUserResult } from '../users.types';
 
 @Injectable()
 export class DeactivateUserAction {
@@ -13,10 +10,10 @@ export class DeactivateUserAction {
     private readonly users: UsersService,
   ) {}
 
-  async execute(
-    access: AccountManagementAccess,
-    identifier: string,
-  ): Promise<DeactivateUserResult> {
+  async execute({
+    access,
+    identifier,
+  }: DeactivateUserInput): Promise<DeactivateUserResult> {
     try {
       return await this.db.transaction(async (manager) => {
         const target = await this.users.getDeactivationTargetForUpdate(

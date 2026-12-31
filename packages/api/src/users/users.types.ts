@@ -61,8 +61,6 @@ export interface UserProfile {
   readonly email: string | null;
 }
 
-export type UpdateUserInput = Partial<UserProfile>;
-
 export interface NewUserRecord extends UserProfile {
   readonly passwordHash: string;
   readonly role: UserRole;
@@ -79,6 +77,30 @@ export interface CreateUserInput {
   readonly username?: string | null;
   readonly email?: string | null;
   readonly password: string;
+}
+
+export interface UpdateUserInput {
+  readonly access: UserEditAccess;
+  readonly identifier: string;
+  readonly name?: string;
+  readonly username?: string | null;
+  readonly email?: string | null;
+}
+
+export interface ChangeUserRoleInput {
+  readonly access: AccountManagementAccess;
+  readonly identifier: string;
+  readonly role: UserRole;
+}
+
+export interface DeactivateUserInput {
+  readonly access: AccountManagementAccess;
+  readonly identifier: string;
+}
+
+export interface DeleteUserInput {
+  readonly access: AccountManagementAccess;
+  readonly identifier: string;
 }
 
 export interface LoginUserInput {

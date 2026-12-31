@@ -62,13 +62,7 @@ export class AuthController {
     description: 'Недопустимые данные, занятый логин или email',
   })
   async register(@Body() dto: RegisterDto): Promise<AuthResponseDto> {
-    const { name, username, email, password } = dto;
-    const result = await this.registerUser.execute({
-      name,
-      password,
-      ...(username !== undefined && { username }),
-      ...(email !== undefined && { email }),
-    });
+    const result = await this.registerUser.execute({ ...dto });
     if (result.status === 'success') return result.details;
     if (result.details.code === 'invalid') {
       throw new UnprocessableEntityException({
@@ -97,10 +91,7 @@ export class AuthController {
     description: 'Недопустимые поля запроса',
   })
   async login(@Body() dto: LoginDto): Promise<AuthResponseDto> {
-    const result = await this.loginUser.execute({
-      identifier: dto.identifier,
-      password: dto.password,
-    });
+    const result = await this.loginUser.execute({ ...dto });
     if (result.status === 'success') return result.details;
     if (result.details.code === 'internal_error') {
       throw new InternalServerErrorException('Internal server error');
