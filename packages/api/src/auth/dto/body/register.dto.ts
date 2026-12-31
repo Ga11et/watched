@@ -7,7 +7,7 @@ export class RegisterDto {
     example: 'Test User',
   })
   @IsString()
-  name: string;
+  name!: string;
 
   @ApiProperty({
     description: 'Пароль пользователя',
@@ -16,11 +16,12 @@ export class RegisterDto {
   })
   @IsString()
   @MinLength(6)
-  password: string;
+  password!: string;
 
   @ApiPropertyOptional({
     description: 'Уникальный username пользователя',
     example: 'testuser',
+    type: String,
     nullable: true,
   })
   @IsOptional()
@@ -30,6 +31,7 @@ export class RegisterDto {
   @ApiPropertyOptional({
     description: 'Уникальный email пользователя',
     example: 'test@example.com',
+    type: String,
     nullable: true,
   })
   @IsOptional()

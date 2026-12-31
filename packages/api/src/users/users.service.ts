@@ -125,7 +125,7 @@ export class UsersService {
           throw new UnprocessableEntityException({ violations });
         }
 
-        const taken = await this.users.takenIdentifiers(next, current, manager);
+        const taken = await this.users.takenIdentifiers(next, manager, current);
         if (taken.username || taken.email) {
           throw new UnprocessableEntityException({
             violations: identifierViolations(taken),

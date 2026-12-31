@@ -97,8 +97,8 @@ export class UsersRepository {
 
   async takenIdentifiers(
     fields: UserProfile,
+    manager: EntityManager,
     current?: StoredUser,
-    manager: EntityManager = this.users.manager,
   ): Promise<TakenIdentifiers> {
     const otherUsers = () => {
       const query = manager.createQueryBuilder(User, 'user');
@@ -152,8 +152,10 @@ export class UsersRepository {
       User,
       'name' | 'username' | 'email' | 'role' | 'isActive' | 'passwordHash'
     >,
+    manager: EntityManager,
   ): Promise<StoredUser> {
-    return this.users.save(this.users.create(user));
+    const users = manager.getRepository(User);
+    return users.save(users.create(user));
   }
 
   async update(

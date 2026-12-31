@@ -5,62 +5,35 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import type { NextFunction, Request, Response } from 'express';
-import { isUuid } from '../common/utils/uuid.util';
-import { UsersAuthService } from '../users/users-auth.service';
-import type { AuthUser, JwtPayload } from './auth.types';
-import { JwtService } from './jwt.service';
+import { ResolveSessionAction } from './actions/resolve-session.action';
+import type { AuthUser } from './auth.types';
 
 @Injectable()
 export class AuthMiddleware implements NestMiddleware {
-  constructor(
-    private readonly jwtService: JwtService,
-    private readonly users: UsersAuthService,
-  ) {}
+  constructor(private readonly resolveSession: ResolveSessionAction) {}
 
   async use(
     request: Request & { user?: AuthUser },
     response: Response,
     next: NextFunction,
   ): Promise<void> {
-    try {
-      request.user = await this.authenticate(request);
-    } catch (error: unknown) {
-      if (error instanceof UnauthorizedException) {
-        response.setHeader('WWW-Authenticate', 'Bearer');
-      }
-      throw error;
-    }
-    next();
-  }
-
-  private async authenticate(request: Request): Promise<AuthUser> {
-    const token = this.jwtService.extractTokenFromHeader(request);
+    const header = request.headers.authorization;
+    const token = header?.startsWith('Bearer ') ? header.slice(7).trim() : '';
     if (!token) {
+      response.setHeader('WWW-Authenticate', 'Bearer');
       throw new UnauthorizedException('Authorization token required');
     }
 
-    const payload = this.verifyToken(token);
-    if (typeof payload.userId !== 'string' || !isUuid(payload.userId)) {
-      throw new UnauthorizedException('Invalid token');
-    }
-
-    const result = await this.users.getActiveActor(payload.userId);
-    switch (result.kind) {
-      case 'success':
-        return result.actor;
-      case 'unavailable':
-        throw new UnauthorizedException('User not found or inactive');
-      case 'internal_error':
+    const result = await this.resolveSession.execute(token);
+    if (result.status === 'error') {
+      if (result.details.code === 'internal_error') {
         throw new InternalServerErrorException('Internal server error');
+      }
+      response.setHeader('WWW-Authenticate', 'Bearer');
+      throw new UnauthorizedException(result.message);
     }
-  }
 
-  private verifyToken(token: string): JwtPayload {
-    try {
-      return this.jwtService.verifyToken(token);
-    } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : 'Invalid token';
-      throw new UnauthorizedException(message);
-    }
+    request.user = result.details;
+    next();
   }
 }

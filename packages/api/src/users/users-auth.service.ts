@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { compare, hash } from 'bcryptjs';
+import type { EntityManager } from 'typeorm';
 import { GUEST_USER_ID, UserRole } from './users.constants';
 import { UsersRepository } from './users.repository';
 import { identifierViolations, validateUser } from './users.rules';
@@ -32,7 +33,10 @@ export class UsersAuthService {
     };
   }
 
-  async register(input: RegisterUserInput): Promise<RegisterUserResult> {
+  async register(
+    input: RegisterUserInput,
+    manager: EntityManager,
+  ): Promise<RegisterUserResult> {
     const profile = {
       name: input.name.trim(),
       username: input.username?.trim() || null,
@@ -43,17 +47,20 @@ export class UsersAuthService {
     if (Object.keys(violations).length) return { kind: 'invalid', violations };
 
     try {
-      const taken = await this.users.takenIdentifiers(profile);
+      const taken = await this.users.takenIdentifiers(profile, manager);
       if (taken.username || taken.email) {
         return { kind: 'invalid', violations: identifierViolations(taken) };
       }
 
-      const user = await this.users.create({
-        ...profile,
-        passwordHash: await hash(input.password, 10),
-        role: UserRole.USER,
-        isActive: true,
-      });
+      const user = await this.users.create(
+        {
+          ...profile,
+          passwordHash: await hash(input.password, 10),
+          role: UserRole.USER,
+          isActive: true,
+        },
+        manager,
+      );
       return { kind: 'success', user: this.profile(user) };
     } catch (error: unknown) {
       const conflict = this.users.uniqueConflict(error);

@@ -1,11 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import jwt, {
   type Algorithm,
+  JsonWebTokenError,
   type SignOptions,
   TokenExpiredError,
 } from 'jsonwebtoken';
+import { isUuid } from '../common/utils/uuid.util';
 import type { UserForAuth } from '../users/users.types';
-import type { JwtPayload } from './auth.types';
+import type { JwtPayload, VerifyTokenResult } from './auth.types';
 
 interface GenerateTokenOptions {
   expiresIn?: SignOptions['expiresIn'];
@@ -48,38 +50,24 @@ export class JwtService {
     });
   }
 
-  verifyToken(token: string): JwtPayload {
+  verifyToken(token: string): VerifyTokenResult {
     try {
       const decoded = jwt.verify(token, this.getSecret(), {
         algorithms: [this.getAlgorithm()],
       });
-
-      return decoded as JwtPayload;
-    } catch (error: unknown) {
-      if (error instanceof TokenExpiredError) {
-        throw new Error('Token expired', { cause: error });
+      if (
+        typeof decoded === 'string' ||
+        typeof decoded.userId !== 'string' ||
+        !isUuid(decoded.userId)
+      ) {
+        return { kind: 'invalid' };
       }
 
-      throw new Error('Invalid token', { cause: error });
+      return { kind: 'valid', userId: decoded.userId };
+    } catch (error: unknown) {
+      if (error instanceof TokenExpiredError) return { kind: 'expired' };
+      if (error instanceof JsonWebTokenError) return { kind: 'invalid' };
+      throw error;
     }
-  }
-
-  extractTokenFromHeader(request: {
-    headers?: Record<string, string | string[] | undefined>;
-  }): string | null {
-    const headerValue =
-      request.headers?.authorization || request.headers?.Authorization;
-
-    if (!headerValue || Array.isArray(headerValue)) {
-      return null;
-    }
-
-    if (!headerValue.startsWith('Bearer ')) {
-      return null;
-    }
-
-    const token = headerValue.slice(7).trim();
-
-    return token || null;
   }
 }

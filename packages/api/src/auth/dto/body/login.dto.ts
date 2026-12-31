@@ -7,7 +7,7 @@ export class LoginDto {
     example: 'testuser',
   })
   @IsString()
-  identifier: string;
+  identifier!: string;
 
   @ApiProperty({
     description: 'Пароль пользователя',
@@ -16,5 +16,5 @@ export class LoginDto {
   })
   @IsString()
   @MinLength(6)
-  password: string;
+  password!: string;
 }
