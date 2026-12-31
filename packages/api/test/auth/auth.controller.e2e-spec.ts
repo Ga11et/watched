@@ -911,13 +911,43 @@ describe('AuthController (e2e)', () => {
       },
     );
 
+    it.each(['LoginDto', 'RegisterDto'])(
+      'запрещает лишние поля в схеме %s',
+      (dto) => {
+        expect(document.components?.schemas?.[dto]).toHaveProperty(
+          'additionalProperties',
+          false,
+        );
+      },
+    );
+
+    it('требует непустой логин или email и разрешает передать оба', () => {
+      expect(document.components?.schemas?.RegisterDto).toHaveProperty(
+        'anyOf',
+        [
+          {
+            required: ['username'],
+            properties: { username: { type: 'string', pattern: '\\S' } },
+          },
+          {
+            required: ['email'],
+            properties: { email: { type: 'string', pattern: '\\S' } },
+          },
+        ],
+      );
+    });
+
     it('различает обязательные поля, отсутствие и null в данных для регистрации', () => {
       expect(document.components?.schemas?.RegisterDto).toMatchObject({
         required: ['name', 'password'],
         properties: {
-          name: { type: 'string' },
-          password: { type: 'string', minLength: 6 },
-          username: { type: 'string', nullable: true },
+          name: { type: 'string', pattern: '\\S' },
+          password: { type: 'string', minLength: 6, pattern: '\\S' },
+          username: {
+            type: 'string',
+            nullable: true,
+            pattern: '^\\s*[A-Za-z0-9_]{0,50}\\s*$',
+          },
           email: { type: 'string', nullable: true },
         },
       });
