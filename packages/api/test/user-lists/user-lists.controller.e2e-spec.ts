@@ -43,7 +43,6 @@ interface CatalogBook extends Metadata {
   genre: string | null;
   pageCount: number | null;
   publishYear: number | null;
-  comment: string | null;
   cover: string | null;
 }
 
@@ -194,7 +193,6 @@ async function seedCatalog(api: TestApi) {
     pageCount: 224,
     publishYear: 1972,
     cover: '/uploads/books/picnic.jpg',
-    comment: 'Описание в каталоге',
     ...catalogDates,
   };
   const plainBook = {
@@ -204,7 +202,6 @@ async function seedCatalog(api: TestApi) {
     pageCount: null,
     publishYear: null,
     cover: null,
-    comment: null,
     ...catalogDates,
   };
   await api.db.getRepository(Book).save([
@@ -993,7 +990,6 @@ describe('UserListsController (e2e)', () => {
           genre: null,
           pageCount: null,
           publishYear: null,
-          comment: null,
           cover: null,
           authors: [],
           createdAt: timestamp,

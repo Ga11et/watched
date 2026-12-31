@@ -1,254 +1,113 @@
-import {
-  Injectable,
-  NotFoundException,
-  UnprocessableEntityException,
-} from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, In, MoreThanOrEqual } from 'typeorm';
-import { Book } from './entities/book.entity';
-import { CreateBookDto } from './dto/create-book.dto';
-import { UpdateBookDto } from './dto/update-book.dto';
-import * as fs from 'fs';
-import * as path from 'path';
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
+import { copyFile, mkdir, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { EntityManager } from 'typeorm';
 import { isUuid } from '../common/utils/uuid.util';
-import { Author } from '../authors/entities/author.entity';
+import type { UploadedFile } from '../files/files.types';
+import { BooksRepository } from './books.repository';
+import type { BookWriteConflict } from './books.types';
+import type { ListBooksQueryDto } from './dto/query/list-books-query.dto';
+import type { BookDto } from './dto/response/book.dto';
+import type { BookStatsDto } from './dto/response/book-stats.dto';
+import type { Book } from './entities/book.entity';
+
+// В публичное имя попадают только расширения растровых изображений.
+const extensions = new Map([
+  ['image/jpeg', '.jpg'],
+  ['image/png', '.png'],
+  ['image/gif', '.gif'],
+  ['image/webp', '.webp'],
+  ['image/avif', '.avif'],
+]);
 
 @Injectable()
 export class BooksService {
-  private readonly uploadPath = path.join(process.cwd(), 'uploads', 'books');
+  constructor(private readonly books: BooksRepository) {}
 
-  constructor(
-    @InjectRepository(Book)
-    private booksRepository: Repository<Book>,
-    @InjectRepository(Author)
-    private authorsRepository: Repository<Author>,
-  ) {
-    if (!fs.existsSync(this.uploadPath)) {
-      fs.mkdirSync(this.uploadPath, { recursive: true });
-    }
-  }
-
-  private async resolveAuthors(authorIds?: string[]): Promise<Author[]> {
-    if (!authorIds?.length) {
-      return [];
-    }
-
-    const uniqueAuthorIds = [...new Set(authorIds)];
-    const authors = await this.authorsRepository.findBy({
-      id: In(uniqueAuthorIds),
-    });
-
-    if (authors.length !== uniqueAuthorIds.length) {
-      const foundIds = new Set(authors.map((author) => author.id));
-      const missingIds = uniqueAuthorIds.filter((id) => !foundIds.has(id));
-
-      throw new UnprocessableEntityException({
-        message: 'Произошла ошибка при сохранении книги',
-        violations: {
-          authorIds: `Авторы не найдены: ${missingIds.join(', ')}`,
-        },
-      });
-    }
-
-    return authors;
-  }
-
-  async create(
-    createBookDto: CreateBookDto,
-    cover?: Express.Multer.File,
-  ): Promise<Book> {
-    if (!createBookDto.title?.trim()) {
-      throw new UnprocessableEntityException({
-        message: 'Произошла ошибка при создании книги',
-        violations: { title: 'Название обязательно' },
-      });
-    }
-
-    let coverPath: string | null = null;
-
-    if (cover) {
-      const fileName = `${Date.now()}-${cover.originalname}`;
-      const filePath = path.join(this.uploadPath, fileName);
-      fs.writeFileSync(filePath, cover.buffer);
-      coverPath = `/uploads/books/${fileName}`;
-    }
-
-    const authors = await this.resolveAuthors(createBookDto.authorIds);
-
-    const book = this.booksRepository.create({
-      title: createBookDto.title,
-      genre: createBookDto.genre ?? null,
-      cover: coverPath,
-      pageCount: createBookDto.pageCount ?? null,
-      publishYear: createBookDto.publishYear ?? null,
-      comment: createBookDto.comment ?? null,
-      authors,
-    });
-
-    return this.booksRepository.save(book);
-  }
-
-  async findAll(
-    sortBy?: string,
-    sortOrder?: 'ASC' | 'DESC',
-    authorId?: string,
-    limit?: string,
-    search?: string,
-  ): Promise<Book[]> {
-    const queryBuilder = this.booksRepository
-      .createQueryBuilder('book')
-      .leftJoinAndSelect('book.authors', 'authors');
-
-    if (authorId) {
-      queryBuilder.where('authors.id = :authorId', { authorId });
-    }
-
-    if (search?.trim()) {
-      if (authorId) {
-        queryBuilder.andWhere('book.title ILIKE :search', {
-          search: `%${search.trim()}%`,
-        });
-      } else {
-        queryBuilder.where('book.title ILIKE :search', {
-          search: `%${search.trim()}%`,
-        });
-      }
-    }
-
-    if (sortBy) {
-      const validSortFields = [
-        'title',
-        'genre',
-        'publishYear',
-        'createdAt',
-        'authors.fullName',
-      ];
-      if (validSortFields.includes(sortBy)) {
-        if (sortBy === 'authors.fullName') {
-          queryBuilder.orderBy('authors.fullName', sortOrder || 'ASC');
-        } else {
-          queryBuilder.orderBy(`book.${sortBy}`, sortOrder || 'ASC');
-        }
-      }
-    }
-
-    if (limit) {
-      const limitNum = parseInt(limit, 10);
-      if (!isNaN(limitNum) && limitNum > 0) {
-        queryBuilder.limit(limitNum);
-      }
-    }
-
-    return queryBuilder.getMany();
-  }
-
-  async findOne(id: string): Promise<Book> {
-    if (!isUuid(id)) {
-      throw new NotFoundException(`Книга с ID ${id} не найдена`);
-    }
-    const book = await this.booksRepository.findOne({
-      where: { id },
-      relations: { authors: true },
-    });
-
-    if (!book) {
-      throw new NotFoundException(`Книга с ID ${id} не найдена`);
-    }
-    return book;
-  }
-
-  async update(
-    id: string,
-    updateBookDto: UpdateBookDto,
-    cover?: Express.Multer.File,
-  ): Promise<Book> {
-    if (updateBookDto.title !== undefined && !updateBookDto.title?.trim()) {
-      throw new UnprocessableEntityException({
-        message: 'Произошла ошибка при обновлении книги',
-        violations: { title: 'Название не может быть пустым' },
-      });
-    }
-
-    const book = await this.findOne(id);
-
-    // Удаление текущей обложки если есть флаг removeCover или новая обложка
-    if (book.cover && (updateBookDto.removeCover || cover)) {
-      const oldCoverPath = path.join(process.cwd(), book.cover);
-      if (fs.existsSync(oldCoverPath)) {
-        fs.unlinkSync(oldCoverPath);
-      }
-      book.cover = null;
-    }
-
-    // Сохранение новой обложки если есть
-    if (cover) {
-      const fileName = `${Date.now()}-${cover.originalname}`;
-      const filePath = path.join(this.uploadPath, fileName);
-      fs.writeFileSync(filePath, cover.buffer);
-      book.cover = `/uploads/books/${fileName}`;
-    }
-
-    const authors =
-      updateBookDto.authorIds !== undefined
-        ? await this.resolveAuthors(updateBookDto.authorIds)
-        : book.authors;
-
-    const updatedBook: Book = {
-      id: book.id,
-      title: updateBookDto.title ?? book.title,
-      genre: updateBookDto.genre ?? book.genre,
-      pageCount:
-        updateBookDto.pageCount !== undefined
-          ? typeof updateBookDto.pageCount === 'string'
-            ? parseInt(updateBookDto.pageCount)
-            : updateBookDto.pageCount
-          : book.pageCount,
-      publishYear:
-        updateBookDto.publishYear !== undefined
-          ? typeof updateBookDto.publishYear === 'string'
-            ? parseInt(updateBookDto.publishYear)
-            : updateBookDto.publishYear
-          : book.publishYear,
-      cover: book.cover,
-      comment: book.comment,
-      authors,
-      createdAt: book.createdAt,
-      updatedAt: new Date(),
-    };
-
-    return this.booksRepository.save(updatedBook);
-  }
-
-  async remove(id: string): Promise<void> {
-    const book = await this.findOne(id);
-
-    if (book.cover) {
-      const coverPath = path.join(process.cwd(), book.cover);
-      if (fs.existsSync(coverPath)) {
-        fs.unlinkSync(coverPath);
-      }
-    }
-
-    await this.booksRepository.delete(id);
-  }
-
-  async getStats(): Promise<{
-    total: number;
-    thisMonth: number;
-  }> {
-    const now = new Date();
-    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-
-    const [total, thisMonth]: [number, number] = await Promise.all([
-      this.booksRepository.count(),
-      this.booksRepository.count({
-        where: { createdAt: MoreThanOrEqual(startOfMonth) },
-      }),
-    ]);
-
+  private toBookDto(book: Book): BookDto {
     return {
-      total,
-      thisMonth,
+      id: book.id,
+      title: book.title,
+      genre: book.genre,
+      pageCount: book.pageCount,
+      publishYear: book.publishYear,
+      cover: book.cover,
+      authors: (book.authors ?? []).map((author) => ({
+        id: author.id,
+        fullName: author.fullName,
+        photo: author.photo,
+        comment: author.comment,
+        createdAt: author.createdAt.toISOString(),
+        updatedAt: author.updatedAt.toISOString(),
+      })),
+      createdAt: book.createdAt.toISOString(),
+      updatedAt: book.updatedAt.toISOString(),
     };
+  }
+
+  async findAll(query: ListBooksQueryDto): Promise<BookDto[]> {
+    const books = await this.books.findAll(query);
+    return books.map((book) => this.toBookDto(book));
+  }
+
+  async getStats(): Promise<BookStatsDto> {
+    const { total, thisMonth } = await this.books.getStats();
+    return { total, thisMonth };
+  }
+
+  async findOne(id: string): Promise<BookDto> {
+    const book = isUuid(id) ? await this.books.findById(id) : null;
+    if (!book) throw new NotFoundException(`Книга с ID ${id} не найдена`);
+    return this.toBookDto(book);
+  }
+
+  async findByIdForUpdate(
+    id: string,
+    manager: EntityManager,
+  ): Promise<Book | null> {
+    if (!isUuid(id)) return null;
+    return this.books.findByIdForUpdate(id, manager);
+  }
+
+  async save(
+    book: Book,
+    authorIds: readonly string[] | undefined,
+    manager: EntityManager,
+  ): Promise<BookDto> {
+    return this.toBookDto(await this.books.save(book, authorIds, manager));
+  }
+
+  async remove(
+    id: string,
+    manager: EntityManager,
+  ): Promise<Pick<Book, 'cover'> | null> {
+    if (!isUuid(id)) return null;
+    return this.books.remove(id, manager);
+  }
+
+  getWriteConflict(error: unknown): BookWriteConflict | null {
+    return this.books.getWriteConflict(error);
+  }
+
+  async saveCover({ path, contentType }: UploadedFile): Promise<string> {
+    const name = randomUUID() + (extensions.get(contentType) ?? '.bin');
+    const folder = join('uploads', 'books');
+    await mkdir(folder, { recursive: true });
+    await copyFile(path, join(folder, name), constants.COPYFILE_EXCL);
+    return `/uploads/books/${name}`;
+  }
+
+  async removeUnusedCover(cover: string): Promise<void> {
+    if (!(await this.books.isCoverUsed(cover))) {
+      await this.removeCover(cover);
+    }
+  }
+
+  async removeCover(cover: string): Promise<void> {
+    const name = /^\/uploads\/books\/([^/\\]+)$/.exec(cover)?.[1];
+    if (!name || name === '.' || name === '..') return;
+    await rm(join('uploads', 'books', name), { force: true });
   }
 }
