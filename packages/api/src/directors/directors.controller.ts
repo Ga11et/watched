@@ -34,7 +34,11 @@ import { ApiErrorDto } from '../common/dto/response/api-error.dto';
 import { CreateDirectorAction } from './actions/create-director.action';
 import { DeleteDirectorAction } from './actions/delete-director.action';
 import { UpdateDirectorAction } from './actions/update-director.action';
-import { adminOnlyGuard, jsonOnlyGuard } from './directors.guards';
+import {
+  adminOnlyGuard,
+  catalogReaderGuard,
+  jsonOnlyGuard,
+} from './directors.guards';
 import { DirectorsService } from './directors.service';
 import { CreateDirectorDto } from './dto/body/create-director.dto';
 import { UpdateDirectorDto } from './dto/body/update-director.dto';
@@ -45,6 +49,10 @@ import { DirectorStatsDto } from './dto/response/director-stats.dto';
 
 @ApiTags('directors')
 @ApiBearerSession()
+@ApiForbiddenResponse({
+  type: ApiErrorDto,
+  description: 'Роль не позволяет выполнить операцию',
+})
 @ApiInternalServerErrorResponse({
   type: ApiErrorDto,
   description: 'Ошибка сервера',
@@ -59,6 +67,7 @@ export class DirectorsController {
   ) {}
 
   @Get()
+  @UseGuards(catalogReaderGuard)
   @ApiOperation({
     summary: 'Получить список режиссёров или найти по имени',
     description: 'Доступно GUEST, USER и ADMIN.',
@@ -73,6 +82,7 @@ export class DirectorsController {
   }
 
   @Get('stats')
+  @UseGuards(catalogReaderGuard)
   @ApiOperation({
     summary: 'Получить статистику режиссёров',
     description: 'Доступно GUEST, USER и ADMIN.',
@@ -83,6 +93,7 @@ export class DirectorsController {
   }
 
   @Get(':id')
+  @UseGuards(catalogReaderGuard)
   @ApiOperation({
     summary: 'Получить режиссёра по ID',
     description: 'Доступно GUEST, USER и ADMIN.',
@@ -104,10 +115,6 @@ export class DirectorsController {
     type: ApiErrorDto,
     description: 'Некорректное тело запроса',
   })
-  @ApiForbiddenResponse({
-    type: ApiErrorDto,
-    description: 'Требуются права администратора',
-  })
   @ApiUnsupportedMediaTypeResponse({
     type: ApiErrorDto,
     description: 'Ожидается application/json',
@@ -121,14 +128,16 @@ export class DirectorsController {
     @Body() dto: CreateDirectorDto,
   ): Promise<DirectorDto> {
     const result = await this.createDirector.execute(request.user.id, dto);
-    if (result.status !== 'error') return result.details;
+    if (result.status === 'success') return result.details;
 
-    if (result.details.code === 'photo_unavailable') {
-      throw new UnprocessableEntityException({
-        violations: { photoId: result.message },
-      });
+    switch (result.details.code) {
+      case 'photo_unavailable':
+        throw new UnprocessableEntityException({
+          violations: { photoId: result.message },
+        });
+      case 'internal_error':
+        throw new InternalServerErrorException('Internal server error');
     }
-    throw new InternalServerErrorException('Internal server error');
   }
 
   @Patch(':id')
@@ -142,10 +151,6 @@ export class DirectorsController {
   @ApiBadRequestResponse({
     type: ApiErrorDto,
     description: 'Некорректное тело запроса',
-  })
-  @ApiForbiddenResponse({
-    type: ApiErrorDto,
-    description: 'Требуются права администратора',
   })
   @ApiNotFoundResponse({ type: ApiErrorDto, description: 'Режиссёр не найден' })
   @ApiUnsupportedMediaTypeResponse({
@@ -165,17 +170,18 @@ export class DirectorsController {
       { ownerId: request.user.id, directorId: id },
       dto,
     );
-    if (result.status !== 'error') return result.details;
+    if (result.status === 'success') return result.details;
 
-    if (result.details.code === 'director_not_found') {
-      throw new NotFoundException(result.message);
+    switch (result.details.code) {
+      case 'director_not_found':
+        throw new NotFoundException(result.message);
+      case 'photo_unavailable':
+        throw new UnprocessableEntityException({
+          violations: { photoId: result.message },
+        });
+      case 'internal_error':
+        throw new InternalServerErrorException('Internal server error');
     }
-    if (result.details.code === 'photo_unavailable') {
-      throw new UnprocessableEntityException({
-        violations: { photoId: result.message },
-      });
-    }
-    throw new InternalServerErrorException('Internal server error');
   }
 
   @Delete(':id')
@@ -186,18 +192,16 @@ export class DirectorsController {
     description: 'Только ADMIN. Связанные фильмы сохраняются.',
   })
   @ApiNoContentResponse({ description: 'Режиссёр удалён' })
-  @ApiForbiddenResponse({
-    type: ApiErrorDto,
-    description: 'Требуются права администратора',
-  })
   @ApiNotFoundResponse({ type: ApiErrorDto, description: 'Режиссёр не найден' })
   async remove(@Param() { id }: DirectorIdParamsDto): Promise<void> {
     const result = await this.deleteDirector.execute(id);
-    if (result.status === 'error') {
-      if (result.details.code === 'director_not_found') {
+    if (result.status === 'success') return;
+
+    switch (result.details.code) {
+      case 'director_not_found':
         throw new NotFoundException(result.message);
-      }
-      throw new InternalServerErrorException('Internal server error');
+      case 'internal_error':
+        throw new InternalServerErrorException('Internal server error');
     }
   }
 }

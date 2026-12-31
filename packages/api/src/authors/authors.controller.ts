@@ -34,7 +34,11 @@ import { ApiErrorDto } from '../common/dto/response/api-error.dto';
 import { CreateAuthorAction } from './actions/create-author.action';
 import { DeleteAuthorAction } from './actions/delete-author.action';
 import { UpdateAuthorAction } from './actions/update-author.action';
-import { adminOnlyGuard, jsonOnlyGuard } from './authors.guards';
+import {
+  adminOnlyGuard,
+  catalogReaderGuard,
+  jsonOnlyGuard,
+} from './authors.guards';
 import { AuthorsService } from './authors.service';
 import { CreateAuthorDto } from './dto/body/create-author.dto';
 import { UpdateAuthorDto } from './dto/body/update-author.dto';
@@ -45,6 +49,10 @@ import { AuthorStatsDto } from './dto/response/author-stats.dto';
 
 @ApiTags('authors')
 @ApiBearerSession()
+@ApiForbiddenResponse({
+  type: ApiErrorDto,
+  description: 'Роль не позволяет выполнить операцию',
+})
 @ApiInternalServerErrorResponse({
   type: ApiErrorDto,
   description: 'Ошибка сервера',
@@ -59,6 +67,7 @@ export class AuthorsController {
   ) {}
 
   @Get()
+  @UseGuards(catalogReaderGuard)
   @ApiOperation({
     summary: 'Получить список авторов или найти по имени',
     description: 'Доступно GUEST, USER и ADMIN.',
@@ -73,6 +82,7 @@ export class AuthorsController {
   }
 
   @Get('stats')
+  @UseGuards(catalogReaderGuard)
   @ApiOperation({
     summary: 'Получить статистику авторов',
     description: 'Доступно GUEST, USER и ADMIN.',
@@ -83,6 +93,7 @@ export class AuthorsController {
   }
 
   @Get(':id')
+  @UseGuards(catalogReaderGuard)
   @ApiOperation({
     summary: 'Получить автора по ID',
     description: 'Доступно GUEST, USER и ADMIN.',
@@ -104,10 +115,6 @@ export class AuthorsController {
     type: ApiErrorDto,
     description: 'Некорректное тело запроса',
   })
-  @ApiForbiddenResponse({
-    type: ApiErrorDto,
-    description: 'Требуются права администратора',
-  })
   @ApiUnsupportedMediaTypeResponse({
     type: ApiErrorDto,
     description: 'Ожидается application/json',
@@ -121,14 +128,16 @@ export class AuthorsController {
     @Body() dto: CreateAuthorDto,
   ): Promise<AuthorDto> {
     const result = await this.createAuthor.execute(request.user.id, dto);
-    if (result.status !== 'error') return result.details;
+    if (result.status === 'success') return result.details;
 
-    if (result.details.code === 'photo_unavailable') {
-      throw new UnprocessableEntityException({
-        violations: { photoId: result.message },
-      });
+    switch (result.details.code) {
+      case 'photo_unavailable':
+        throw new UnprocessableEntityException({
+          violations: { photoId: result.message },
+        });
+      case 'internal_error':
+        throw new InternalServerErrorException('Internal server error');
     }
-    throw new InternalServerErrorException('Internal server error');
   }
 
   @Patch(':id')
@@ -142,10 +151,6 @@ export class AuthorsController {
   @ApiBadRequestResponse({
     type: ApiErrorDto,
     description: 'Некорректное тело запроса',
-  })
-  @ApiForbiddenResponse({
-    type: ApiErrorDto,
-    description: 'Требуются права администратора',
   })
   @ApiNotFoundResponse({ type: ApiErrorDto, description: 'Автор не найден' })
   @ApiUnsupportedMediaTypeResponse({
@@ -165,17 +170,18 @@ export class AuthorsController {
       { ownerId: request.user.id, authorId: id },
       dto,
     );
-    if (result.status !== 'error') return result.details;
+    if (result.status === 'success') return result.details;
 
-    if (result.details.code === 'author_not_found') {
-      throw new NotFoundException(result.message);
+    switch (result.details.code) {
+      case 'author_not_found':
+        throw new NotFoundException(result.message);
+      case 'photo_unavailable':
+        throw new UnprocessableEntityException({
+          violations: { photoId: result.message },
+        });
+      case 'internal_error':
+        throw new InternalServerErrorException('Internal server error');
     }
-    if (result.details.code === 'photo_unavailable') {
-      throw new UnprocessableEntityException({
-        violations: { photoId: result.message },
-      });
-    }
-    throw new InternalServerErrorException('Internal server error');
   }
 
   @Delete(':id')
@@ -186,18 +192,16 @@ export class AuthorsController {
     description: 'Только ADMIN. Связанные книги сохраняются.',
   })
   @ApiNoContentResponse({ description: 'Автор удалён' })
-  @ApiForbiddenResponse({
-    type: ApiErrorDto,
-    description: 'Требуются права администратора',
-  })
   @ApiNotFoundResponse({ type: ApiErrorDto, description: 'Автор не найден' })
   async remove(@Param() { id }: AuthorIdParamsDto): Promise<void> {
     const result = await this.deleteAuthor.execute(id);
-    if (result.status === 'error') {
-      if (result.details.code === 'author_not_found') {
+    if (result.status === 'success') return;
+
+    switch (result.details.code) {
+      case 'author_not_found':
         throw new NotFoundException(result.message);
-      }
-      throw new InternalServerErrorException('Internal server error');
+      case 'internal_error':
+        throw new InternalServerErrorException('Internal server error');
     }
   }
 }

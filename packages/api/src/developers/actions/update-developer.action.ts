@@ -1,9 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { FilesService } from '../../files/files.service';
+import { FileAttachmentsService } from '../../files/file-attachments.service';
 import type { UploadedFile } from '../../files/files.types';
 import { DevelopersService } from '../developers.service';
-import type { UpdateDeveloperResult } from '../developers.types';
+import type {
+  UpdateDeveloperIds,
+  UpdateDeveloperResult,
+} from '../developers.types';
 import type { UpdateDeveloperDto } from '../dto/body/update-developer.dto';
 
 @Injectable()
@@ -11,11 +14,11 @@ export class UpdateDeveloperAction {
   constructor(
     private readonly db: DataSource,
     private readonly developers: DevelopersService,
-    private readonly files: FilesService,
+    private readonly files: FileAttachmentsService,
   ) {}
 
   async execute(
-    ids: { readonly ownerId: string; readonly developerId: string },
+    { developerId, ownerId }: UpdateDeveloperIds,
     dto: UpdateDeveloperDto,
   ): Promise<UpdateDeveloperResult> {
     let upload: UploadedFile | null = null;
@@ -24,14 +27,14 @@ export class UpdateDeveloperAction {
     try {
       return await this.db.transaction(async (manager) => {
         const developer = await this.developers.findByIdForUpdate(
-          ids.developerId,
+          developerId,
           manager,
         );
         if (!developer) {
           return {
             status: 'error',
             details: { code: 'developer_not_found' },
-            message: `Разработчик с ID ${ids.developerId} не найден`,
+            message: `Разработчик с ID ${developerId} не найден`,
           };
         }
 
@@ -45,7 +48,7 @@ export class UpdateDeveloperAction {
         if (dto.photoId !== undefined) {
           if (dto.photoId !== null) {
             upload = await this.files.take(
-              { ownerId: ids.ownerId, fileId: dto.photoId },
+              { ownerId, fileId: dto.photoId },
               manager,
             );
             if (!upload) {
@@ -88,7 +91,9 @@ export class UpdateDeveloperAction {
         await this.files.removeFile(upload).catch(() => undefined);
       }
       if (previousPhoto !== null) {
-        await this.developers.removePhoto(previousPhoto).catch(() => undefined);
+        await this.developers
+          .removeUnusedPhoto(previousPhoto)
+          .catch(() => undefined);
       }
     }
   }

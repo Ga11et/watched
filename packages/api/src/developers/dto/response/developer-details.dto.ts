@@ -7,5 +7,5 @@ export class DeveloperDetailsDto extends DeveloperDto {
     type: [DeveloperGameDto],
     description: 'Игры разработчика по возрастанию ID',
   })
-  games: DeveloperGameDto[];
+  declare games: DeveloperGameDto[];
 }

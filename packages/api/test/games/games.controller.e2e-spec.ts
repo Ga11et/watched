@@ -2,7 +2,8 @@ import request from 'supertest';
 import { Developer } from '../../src/developers/entities/developer.entity';
 import { Game } from '../../src/games/entities/game.entity';
 import { Publisher } from '../../src/publishers/entities/publisher.entity';
-import { User, UserRole } from '../../src/users/entities/user.entity';
+import { User } from '../../src/users/entities/user.entity';
+import { UserRole } from '../../src/users/users.constants';
 import {
   type Actors,
   createActor,
@@ -32,10 +33,16 @@ function companyBody(company: Publisher | Developer) {
 }
 
 function gameBody(game: Game) {
+  if (!game.publishers || !game.developers) {
+    throw new Error('В фикстуре игры отсутствуют издатели или разработчики');
+  }
   return {
     id: game.id,
     title: game.title,
-    completionDate: game.completionDate?.toISOString().slice(0, 10) ?? null,
+    completionDate:
+      game.completionDate instanceof Date
+        ? game.completionDate.toISOString().slice(0, 10)
+        : game.completionDate,
     playTimeHours: game.playTimeHours,
     rating: game.rating,
     comment: game.comment,
@@ -336,6 +343,42 @@ describe('GamesController (e2e)', () => {
       expect(games.map((game) => game.title)).toEqual(['Tunic']);
     });
 
+    describe('лимит для игры с несколькими компаниями', () => {
+      let game: Game;
+      beforeAll(async () => {
+        game = await api.db.getRepository(Game).save({
+          title: 'A Game',
+          publishers: [publisher, otherPublisher],
+          developers: [developer, otherDeveloper],
+        });
+      });
+      afterAll(async () => {
+        if (game) await api.db.getRepository(Game).delete(game.id);
+      });
+
+      it('не обрезает список разработчиков и издателей при limit=1', async () => {
+        const games = await listGames({ sortBy: 'title', limit: 1 });
+        expect(games).toHaveLength(1);
+        const [first] = games;
+        if (!first) throw new Error('В ответе нет игры');
+        expect(first.id).toBe(game.id);
+        expect(first.publishers).toHaveLength(2);
+        expect(first.publishers).toEqual(
+          expect.arrayContaining([
+            companyBody(publisher),
+            companyBody(otherPublisher),
+          ]),
+        );
+        expect(first.developers).toHaveLength(2);
+        expect(first.developers).toEqual(
+          expect.arrayContaining([
+            companyBody(developer),
+            companyBody(otherDeveloper),
+          ]),
+        );
+      });
+    });
+
     it.each(['0', '-1', 'abc'])(
       'игнорирует недопустимый limit=%s',
       async (limit) => {
@@ -573,7 +616,11 @@ describe('GamesController (e2e)', () => {
       try {
         const response = await update(game, fields).expect(200);
         const updated = response.body as GameBody;
-        expect(updated).toMatchObject({ id: game.id, ...changes });
+        expect(updated).toEqual({
+          ...gameBody(game),
+          ...changes,
+          updatedAt: updated.updatedAt,
+        });
         expect(updated.updatedAt).toMatch(timestamp);
         await readGame(game.id).expect(200, {
           ...gameBody(game),
@@ -598,6 +645,46 @@ describe('GamesController (e2e)', () => {
     it('сохраняет частичное обновление администратора с нулевой оценкой и удалением комментария', async () => {
       const changes = { title: 'Portal 2', rating: 0, comment: null };
       await expectUpdated(toEdit, changes, changes);
+    });
+
+    describe('обложка при отказе в изменении связей', () => {
+      let original: CreatedGame;
+      beforeAll(async () => {
+        const response = await request(api.server)
+          .post('/games')
+          .auth(actors.admin.token, { type: 'bearer' })
+          .field('title', 'Cover rollback')
+          .field('developerIds', developer.id)
+          .attach('cover', PNG_IMAGE, 'games-e2e-rejected.png')
+          .expect(201);
+        original = response.body as CreatedGame;
+      });
+      afterAll(async () => {
+        if (original) await deleteGame(original.id).expect(200);
+      });
+
+      it('сохраняет файл и прежние связи при неизвестном разработчике', async () => {
+        const { id, cover } = original;
+        if (!cover) throw new Error('В ответе нет обложки');
+        await request(api.server).get(cover).expect(200, PNG_IMAGE);
+        await request(api.server)
+          .put(`/games/${id}`)
+          .auth(actors.admin.token, { type: 'bearer' })
+          .send({ developerIds: [MISSING_ID], removeCover: true })
+          .expect(
+            422,
+            invalid(
+              'developerIds',
+              `Разработчики не найдены: ${MISSING_ID}`,
+              'Произошла ошибка при обновлении игры',
+            ),
+          );
+        await readGame(id).expect(200, {
+          ...original,
+          completionDate: original.completionDate.slice(0, 10),
+        });
+        await request(api.server).get(cover).expect(200, PNG_IMAGE);
+      });
     });
 
     it('заменяет издателя и разработчика по запросу администратора', async () => {

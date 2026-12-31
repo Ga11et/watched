@@ -213,14 +213,15 @@ export class BooksController {
   @ApiNotFoundResponse({ type: ApiErrorDto, description: 'Книга не найдена' })
   async remove(@Param() { id }: BookIdParamsDto): Promise<void> {
     const result = await this.deleteBook.execute(id);
-    if (result.status === 'error') {
-      if (result.details.code === 'book_not_found') {
+    if (result.status === 'success') return;
+
+    switch (result.details.code) {
+      case 'book_not_found':
         throw new NotFoundException(result.message);
-      }
-      if (result.details.code === 'book_in_use') {
+      case 'book_in_use':
         throw new ConflictException(result.message);
-      }
-      throw new InternalServerErrorException('Internal server error');
+      case 'internal_error':
+        throw new InternalServerErrorException('Internal server error');
     }
   }
 }

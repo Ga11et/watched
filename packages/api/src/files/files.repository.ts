@@ -8,7 +8,7 @@ import {
   Repository,
 } from 'typeorm';
 import { MediaFile } from './entities/media-file.entity';
-import type { UploadRef } from './files.types';
+import type { StoreUploadInput, UploadRef } from './files.types';
 
 @Injectable()
 export class FilesRepository {
@@ -17,9 +17,7 @@ export class FilesRepository {
     private readonly files: Repository<MediaFile>,
   ) {}
 
-  async upload(
-    input: Pick<MediaFile, 'ownerId' | 'path' | 'contentType' | 'expiresAt'>,
-  ): Promise<string> {
+  async upload(input: StoreUploadInput): Promise<string> {
     const file = await this.files.save(this.files.create(input));
     return file.id;
   }

@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { FilesService } from '../../files/files.service';
+import { FileAttachmentsService } from '../../files/file-attachments.service';
 import type { UploadedFile } from '../../files/files.types';
 import { BooksService } from '../books.service';
 import type { CreateBookResult } from '../books.types';
@@ -12,7 +12,7 @@ export class CreateBookAction {
   constructor(
     private readonly db: DataSource,
     private readonly books: BooksService,
-    private readonly files: FilesService,
+    private readonly files: FileAttachmentsService,
   ) {}
 
   async execute(
@@ -52,7 +52,7 @@ export class CreateBookAction {
       if (newCover) {
         await this.books.removeCover(newCover).catch(() => undefined);
       }
-      if (this.books.getWriteConflict(error) === 'authors_not_found') {
+      if (this.books.isMissingAuthorError(error)) {
         return {
           status: 'error',
           details: { code: 'authors_not_found' },

@@ -1,9 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { FilesService } from '../../files/files.service';
+import { FileAttachmentsService } from '../../files/file-attachments.service';
 import type { UploadedFile } from '../../files/files.types';
 import { DirectorsService } from '../directors.service';
-import type { UpdateDirectorResult } from '../directors.types';
+import type {
+  UpdateDirectorIds,
+  UpdateDirectorResult,
+} from '../directors.types';
 import type { UpdateDirectorDto } from '../dto/body/update-director.dto';
 
 @Injectable()
@@ -11,11 +14,11 @@ export class UpdateDirectorAction {
   constructor(
     private readonly db: DataSource,
     private readonly directors: DirectorsService,
-    private readonly files: FilesService,
+    private readonly files: FileAttachmentsService,
   ) {}
 
   async execute(
-    ids: { readonly ownerId: string; readonly directorId: string },
+    { directorId, ownerId }: UpdateDirectorIds,
     dto: UpdateDirectorDto,
   ): Promise<UpdateDirectorResult> {
     let upload: UploadedFile | null = null;
@@ -24,14 +27,14 @@ export class UpdateDirectorAction {
     try {
       return await this.db.transaction(async (manager) => {
         const director = await this.directors.findByIdForUpdate(
-          ids.directorId,
+          directorId,
           manager,
         );
         if (!director) {
           return {
             status: 'error',
             details: { code: 'director_not_found' },
-            message: `Режиссёр с ID ${ids.directorId} не найден`,
+            message: `Режиссёр с ID ${directorId} не найден`,
           };
         }
 
@@ -45,7 +48,7 @@ export class UpdateDirectorAction {
         if (dto.photoId !== undefined) {
           if (dto.photoId !== null) {
             upload = await this.files.take(
-              { ownerId: ids.ownerId, fileId: dto.photoId },
+              { ownerId, fileId: dto.photoId },
               manager,
             );
             if (!upload) {
@@ -88,7 +91,9 @@ export class UpdateDirectorAction {
         await this.files.removeFile(upload).catch(() => undefined);
       }
       if (previousPhoto !== null) {
-        await this.directors.removePhoto(previousPhoto).catch(() => undefined);
+        await this.directors
+          .removeUnusedPhoto(previousPhoto)
+          .catch(() => undefined);
       }
     }
   }

@@ -2,24 +2,24 @@ import { ApiProperty } from '@nestjs/swagger';
 
 export class AuthorDto {
   @ApiProperty({ format: 'uuid' })
-  id: string;
+  declare id: string;
 
   @ApiProperty({ example: 'Лев Толстой' })
-  fullName: string;
+  declare fullName: string;
 
   @ApiProperty({
     type: String,
     nullable: true,
     example: '/uploads/authors/92cad744-3fa5-470c-b4f3-908e5249e22e.png',
   })
-  photo: string | null;
+  declare photo: string | null;
 
   @ApiProperty({ type: String, nullable: true })
-  comment: string | null;
+  declare comment: string | null;
 
   @ApiProperty({ format: 'date-time' })
-  createdAt: string;
+  declare createdAt: string;
 
   @ApiProperty({ format: 'date-time' })
-  updatedAt: string;
+  declare updatedAt: string;
 }

@@ -34,7 +34,11 @@ import { ApiErrorDto } from '../common/dto/response/api-error.dto';
 import { CreatePublisherAction } from './actions/create-publisher.action';
 import { DeletePublisherAction } from './actions/delete-publisher.action';
 import { UpdatePublisherAction } from './actions/update-publisher.action';
-import { adminOnlyGuard, jsonOnlyGuard } from './publishers.guards';
+import {
+  adminOnlyGuard,
+  catalogReaderGuard,
+  jsonOnlyGuard,
+} from './publishers.guards';
 import { PublishersService } from './publishers.service';
 import { CreatePublisherDto } from './dto/body/create-publisher.dto';
 import { UpdatePublisherDto } from './dto/body/update-publisher.dto';
@@ -46,6 +50,10 @@ import { PublisherStatsDto } from './dto/response/publisher-stats.dto';
 
 @ApiTags('publishers')
 @ApiBearerSession()
+@ApiForbiddenResponse({
+  type: ApiErrorDto,
+  description: 'Роль не позволяет выполнить операцию',
+})
 @ApiInternalServerErrorResponse({
   type: ApiErrorDto,
   description: 'Ошибка сервера',
@@ -60,6 +68,7 @@ export class PublishersController {
   ) {}
 
   @Get()
+  @UseGuards(catalogReaderGuard)
   @ApiOperation({
     summary: 'Получить список издателей или найти по названию',
     description: 'Доступно GUEST, USER и ADMIN.',
@@ -74,6 +83,7 @@ export class PublishersController {
   }
 
   @Get('stats')
+  @UseGuards(catalogReaderGuard)
   @ApiOperation({
     summary: 'Получить статистику издателей',
     description: 'Доступно GUEST, USER и ADMIN.',
@@ -84,6 +94,7 @@ export class PublishersController {
   }
 
   @Get(':id')
+  @UseGuards(catalogReaderGuard)
   @ApiOperation({
     summary: 'Получить издателя с играми по ID',
     description: 'Доступно GUEST, USER и ADMIN.',
@@ -105,10 +116,6 @@ export class PublishersController {
     type: ApiErrorDto,
     description: 'Некорректное тело запроса',
   })
-  @ApiForbiddenResponse({
-    type: ApiErrorDto,
-    description: 'Требуются права администратора',
-  })
   @ApiUnsupportedMediaTypeResponse({
     type: ApiErrorDto,
     description: 'Ожидается application/json',
@@ -122,14 +129,16 @@ export class PublishersController {
     @Body() dto: CreatePublisherDto,
   ): Promise<PublisherDetailsDto> {
     const result = await this.createPublisher.execute(request.user.id, dto);
-    if (result.status !== 'error') return result.details;
+    if (result.status === 'success') return result.details;
 
-    if (result.details.code === 'photo_unavailable') {
-      throw new UnprocessableEntityException({
-        violations: { photoId: result.message },
-      });
+    switch (result.details.code) {
+      case 'photo_unavailable':
+        throw new UnprocessableEntityException({
+          violations: { photoId: result.message },
+        });
+      case 'internal_error':
+        throw new InternalServerErrorException('Internal server error');
     }
-    throw new InternalServerErrorException('Internal server error');
   }
 
   @Patch(':id')
@@ -143,10 +152,6 @@ export class PublishersController {
   @ApiBadRequestResponse({
     type: ApiErrorDto,
     description: 'Некорректное тело запроса',
-  })
-  @ApiForbiddenResponse({
-    type: ApiErrorDto,
-    description: 'Требуются права администратора',
   })
   @ApiNotFoundResponse({ type: ApiErrorDto, description: 'Издатель не найден' })
   @ApiUnsupportedMediaTypeResponse({
@@ -166,17 +171,18 @@ export class PublishersController {
       { ownerId: request.user.id, publisherId: id },
       dto,
     );
-    if (result.status !== 'error') return result.details;
+    if (result.status === 'success') return result.details;
 
-    if (result.details.code === 'publisher_not_found') {
-      throw new NotFoundException(result.message);
+    switch (result.details.code) {
+      case 'publisher_not_found':
+        throw new NotFoundException(result.message);
+      case 'photo_unavailable':
+        throw new UnprocessableEntityException({
+          violations: { photoId: result.message },
+        });
+      case 'internal_error':
+        throw new InternalServerErrorException('Internal server error');
     }
-    if (result.details.code === 'photo_unavailable') {
-      throw new UnprocessableEntityException({
-        violations: { photoId: result.message },
-      });
-    }
-    throw new InternalServerErrorException('Internal server error');
   }
 
   @Delete(':id')
@@ -187,18 +193,16 @@ export class PublishersController {
     description: 'Только ADMIN. Связанные игры сохраняются.',
   })
   @ApiNoContentResponse({ description: 'Издатель удалён' })
-  @ApiForbiddenResponse({
-    type: ApiErrorDto,
-    description: 'Требуются права администратора',
-  })
   @ApiNotFoundResponse({ type: ApiErrorDto, description: 'Издатель не найден' })
   async remove(@Param() { id }: PublisherIdParamsDto): Promise<void> {
     const result = await this.deletePublisher.execute(id);
-    if (result.status === 'error') {
-      if (result.details.code === 'publisher_not_found') {
+    if (result.status === 'success') return;
+
+    switch (result.details.code) {
+      case 'publisher_not_found':
         throw new NotFoundException(result.message);
-      }
-      throw new InternalServerErrorException('Internal server error');
+      case 'internal_error':
+        throw new InternalServerErrorException('Internal server error');
     }
   }
 }

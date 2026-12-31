@@ -1,9 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { FilesService } from '../../files/files.service';
+import { FileAttachmentsService } from '../../files/file-attachments.service';
 import type { UploadedFile } from '../../files/files.types';
 import { PublishersService } from '../publishers.service';
-import type { UpdatePublisherResult } from '../publishers.types';
+import type {
+  UpdatePublisherIds,
+  UpdatePublisherResult,
+} from '../publishers.types';
 import type { UpdatePublisherDto } from '../dto/body/update-publisher.dto';
 
 @Injectable()
@@ -11,11 +14,11 @@ export class UpdatePublisherAction {
   constructor(
     private readonly db: DataSource,
     private readonly publishers: PublishersService,
-    private readonly files: FilesService,
+    private readonly files: FileAttachmentsService,
   ) {}
 
   async execute(
-    ids: { readonly ownerId: string; readonly publisherId: string },
+    { publisherId, ownerId }: UpdatePublisherIds,
     dto: UpdatePublisherDto,
   ): Promise<UpdatePublisherResult> {
     let upload: UploadedFile | null = null;
@@ -24,14 +27,14 @@ export class UpdatePublisherAction {
     try {
       return await this.db.transaction(async (manager) => {
         const publisher = await this.publishers.findByIdForUpdate(
-          ids.publisherId,
+          publisherId,
           manager,
         );
         if (!publisher) {
           return {
             status: 'error',
             details: { code: 'publisher_not_found' },
-            message: `Издатель с ID ${ids.publisherId} не найден`,
+            message: `Издатель с ID ${publisherId} не найден`,
           };
         }
 
@@ -45,7 +48,7 @@ export class UpdatePublisherAction {
         if (dto.photoId !== undefined) {
           if (dto.photoId !== null) {
             upload = await this.files.take(
-              { ownerId: ids.ownerId, fileId: dto.photoId },
+              { ownerId, fileId: dto.photoId },
               manager,
             );
             if (!upload) {
@@ -88,7 +91,9 @@ export class UpdatePublisherAction {
         await this.files.removeFile(upload).catch(() => undefined);
       }
       if (previousPhoto !== null) {
-        await this.publishers.removePhoto(previousPhoto).catch(() => undefined);
+        await this.publishers
+          .removeUnusedPhoto(previousPhoto)
+          .catch(() => undefined);
       }
     }
   }

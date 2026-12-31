@@ -1,6 +1,11 @@
 import type { ActionResult } from '../common/action.types';
 import type { DirectorDto } from './dto/response/director.dto';
 
+export interface UpdateDirectorIds {
+  readonly ownerId: string;
+  readonly directorId: string;
+}
+
 export type CreateDirectorResult = Exclude<
   ActionResult<
     DirectorDto,
@@ -27,3 +32,12 @@ export type DeleteDirectorResult = Exclude<
   >,
   { status: 'skip' }
 >;
+
+export interface DirectorForMovie {
+  readonly id: string;
+  readonly fullName: string;
+  readonly photo: string | null;
+  readonly comment: string | null;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+}

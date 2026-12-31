@@ -5,7 +5,7 @@ import type { UserDto } from './dto/response/user.dto';
 import type { User } from './entities/user.entity';
 import type { UserRole } from './users.constants';
 
-export type UserEditScope = 'own' | 'any';
+type UserEditScope = 'own' | 'any';
 
 export interface ListOwnerLookup {
   readonly userId: string;
@@ -59,6 +59,14 @@ export interface UserProfile {
   readonly name: string;
   readonly username: string | null;
   readonly email: string | null;
+}
+
+export type UpdateUserInput = Partial<UserProfile>;
+
+export interface NewUserRecord extends UserProfile {
+  readonly passwordHash: string;
+  readonly role: UserRole;
+  readonly isActive: boolean;
 }
 
 export interface TakenIdentifiers {

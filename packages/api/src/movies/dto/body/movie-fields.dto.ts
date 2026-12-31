@@ -11,6 +11,7 @@ import {
   Min,
   ValidateIf,
 } from 'class-validator';
+import { UUID_V4_PATTERN } from '../../../common/utils/uuid.util';
 
 export class MovieFieldsDto {
   @ApiProperty({
@@ -20,12 +21,12 @@ export class MovieFieldsDto {
   })
   @Matches(/\S/, { message: 'Название не может быть пустым' })
   @IsString()
-  title: string;
+  declare readonly title: string;
 
   @ApiPropertyOptional({ type: String, nullable: true, example: 'Драма' })
   @IsOptional()
   @IsString()
-  genre?: string | null;
+  declare readonly genre?: string | null;
 
   @ApiPropertyOptional({
     type: 'integer',
@@ -38,24 +39,25 @@ export class MovieFieldsDto {
   @Max(2147483647)
   @Min(-2147483648)
   @IsInt()
-  releaseYear?: number | null;
+  declare readonly releaseYear?: number | null;
 
   @ApiPropertyOptional({
     description:
-      'ID собственной загрузки из POST /files. Пропуск сохраняет постер, null снимает его',
+      'Одноразовый UUID v4 собственной загрузки из POST /files. Пропуск сохраняет постер, null снимает его',
     type: String,
     format: 'uuid',
+    pattern: UUID_V4_PATTERN,
     nullable: true,
   })
   @IsOptional()
   @IsUUID('4')
-  posterId?: string | null;
+  declare readonly posterId?: string | null;
 
   @ApiPropertyOptional({
     description:
-      'Полный набор ID режиссёров. Пропуск сохраняет связи, [] снимает все',
+      'Уникальные UUID v4 режиссёров. Пропуск сохраняет связи, [] снимает все',
     type: 'array',
-    items: { type: 'string', format: 'uuid' },
+    items: { type: 'string', format: 'uuid', pattern: UUID_V4_PATTERN },
     uniqueItems: true,
   })
   @ValidateIf((dto: MovieFieldsDto) => dto.directorIds !== undefined)
@@ -64,5 +66,5 @@ export class MovieFieldsDto {
   )
   @IsUUID('4', { each: true })
   @IsArray()
-  directorIds?: string[];
+  declare readonly directorIds?: readonly string[];
 }

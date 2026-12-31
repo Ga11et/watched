@@ -1,7 +1,8 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiSchema } from '@nestjs/swagger';
 import { IsEnum } from 'class-validator';
 import { UserRole } from '../../users.constants';
 
+@ApiSchema({ additionalProperties: false })
 export class ChangeUserRoleDto {
   @ApiProperty({
     description: 'Роль пользователя',
@@ -9,5 +10,5 @@ export class ChangeUserRoleDto {
     example: UserRole.USER,
   })
   @IsEnum(UserRole)
-  role: UserRole;
+  declare readonly role: UserRole;
 }

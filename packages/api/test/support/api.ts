@@ -9,7 +9,8 @@ import type { App } from 'supertest/types';
 import { DataSource } from 'typeorm';
 import { AppModule } from '../../src/app.module';
 import { configureHttp, httpOptions } from '../../src/app.setup';
-import { User, UserRole } from '../../src/users/entities/user.entity';
+import { User } from '../../src/users/entities/user.entity';
+import { UserRole } from '../../src/users/users.constants';
 import { createTestDatabase } from './database';
 
 export const MISSING_ID = '00000000-0000-4000-8000-000000000404';

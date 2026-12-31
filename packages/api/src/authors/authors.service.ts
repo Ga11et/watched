@@ -1,54 +1,34 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
-import { copyFile, mkdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import type { EntityManager } from 'typeorm';
+import { PublicImageStore } from '../common/public-image.store';
 import { isUuid } from '../common/utils/uuid.util';
 import type { UploadedFile } from '../files/files.types';
+import { toAuthorDto, toAuthorStatsDto } from './authors.mapper';
 import { AuthorsRepository } from './authors.repository';
 import type { ListAuthorsQueryDto } from './dto/query/list-authors-query.dto';
 import type { AuthorDto } from './dto/response/author.dto';
 import type { AuthorStatsDto } from './dto/response/author-stats.dto';
 import type { Author } from './entities/author.entity';
 
-// В публичное имя попадают только расширения растровых изображений.
-const extensions = new Map([
-  ['image/jpeg', '.jpg'],
-  ['image/png', '.png'],
-  ['image/gif', '.gif'],
-  ['image/webp', '.webp'],
-  ['image/avif', '.avif'],
-]);
-
 @Injectable()
 export class AuthorsService {
-  constructor(private readonly authors: AuthorsRepository) {}
+  private readonly images = new PublicImageStore('authors');
 
-  private toAuthorDto(author: Author): AuthorDto {
-    return {
-      id: author.id,
-      fullName: author.fullName,
-      photo: author.photo,
-      comment: author.comment,
-      createdAt: author.createdAt.toISOString(),
-      updatedAt: author.updatedAt.toISOString(),
-    };
-  }
+  constructor(private readonly authors: AuthorsRepository) {}
 
   async findAll(query: ListAuthorsQueryDto): Promise<AuthorDto[]> {
     const authors = await this.authors.findAll(query);
-    return authors.map((author) => this.toAuthorDto(author));
+    return authors.map(toAuthorDto);
   }
 
   async getStats(): Promise<AuthorStatsDto> {
-    return { total: await this.authors.count() };
+    return toAuthorStatsDto(await this.authors.count());
   }
 
   async findOne(id: string): Promise<AuthorDto> {
     const author = isUuid(id) ? await this.authors.findById(id) : null;
     if (!author) throw new NotFoundException(`Автор с ID ${id} не найден`);
-    return this.toAuthorDto(author);
+    return toAuthorDto(author);
   }
 
   async findByIdForUpdate(
@@ -60,32 +40,24 @@ export class AuthorsService {
   }
 
   async save(author: Author, manager: EntityManager): Promise<AuthorDto> {
-    return this.toAuthorDto(await this.authors.save(author, manager));
+    return toAuthorDto(await this.authors.save(author, manager));
   }
 
   remove(id: string, manager: EntityManager): Promise<void> {
     return this.authors.remove(id, manager);
   }
 
-  async savePhoto({ path, contentType }: UploadedFile): Promise<string> {
-    const name = randomUUID() + (extensions.get(contentType) ?? '.bin');
-    const folder = join('uploads', 'authors');
-    await mkdir(folder, { recursive: true });
-    await copyFile(path, join(folder, name), constants.COPYFILE_EXCL);
-    return `/uploads/authors/${name}`;
+  savePhoto(file: UploadedFile): Promise<string> {
+    return this.images.save(file);
   }
 
-  async removePhoto(photo: string): Promise<void> {
-    if (!photo) {
-      throw new TypeError('Не указан путь к удаляемой фотографии автора.');
+  async removeUnusedPhoto(photo: string): Promise<void> {
+    if (!(await this.authors.isPhotoInUse(photo))) {
+      await this.removePhoto(photo);
     }
+  }
 
-    const name = /^\/uploads\/authors\/([^/\\]+)$/.exec(photo)?.[1];
-    if (!name || name === '.' || name === '..') {
-      throw new Error(
-        `Недопустимый путь к фотографии автора ${JSON.stringify(photo)}. Ожидается путь вида /uploads/authors/<имя файла>.`,
-      );
-    }
-    await rm(join('uploads', 'authors', name), { force: true });
+  removePhoto(photo: string): Promise<void> {
+    return this.images.remove(photo);
   }
 }

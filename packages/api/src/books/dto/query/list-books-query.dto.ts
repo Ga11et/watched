@@ -10,6 +10,7 @@ import {
   Min,
   ValidateIf,
 } from 'class-validator';
+import { UUID_V4_PATTERN } from '../../../common/utils/uuid.util';
 
 const sortFields = [
   'title',
@@ -30,7 +31,7 @@ export class ListBooksQueryDto {
   @ValidateIf((dto: ListBooksQueryDto) => dto.search !== undefined)
   @Matches(/\S/, { message: 'Строка поиска не может быть пустой' })
   @IsString()
-  search?: string;
+  declare readonly search?: string;
 
   @ApiPropertyOptional({
     description:
@@ -40,7 +41,7 @@ export class ListBooksQueryDto {
   })
   @ValidateIf((dto: ListBooksQueryDto) => dto.sortBy !== undefined)
   @IsIn(sortFields)
-  sortBy?: (typeof sortFields)[number];
+  declare readonly sortBy?: (typeof sortFields)[number];
 
   @ApiPropertyOptional({
     description: 'Направление сортировки',
@@ -49,7 +50,7 @@ export class ListBooksQueryDto {
   })
   @ValidateIf((dto: ListBooksQueryDto) => dto.sortOrder !== undefined)
   @IsIn(sortOrders)
-  sortOrder?: (typeof sortOrders)[number];
+  declare readonly sortOrder?: (typeof sortOrders)[number];
 
   @ApiPropertyOptional({
     description:
@@ -66,13 +67,14 @@ export class ListBooksQueryDto {
   @Max(Number.MAX_SAFE_INTEGER)
   @Min(1)
   @IsInt()
-  limit?: number;
+  declare readonly limit?: number;
 
   @ApiPropertyOptional({
-    description: 'ID одного из авторов. В ответе сохраняются все соавторы',
+    description: 'UUID v4 одного из авторов. В ответе сохраняются все соавторы',
     format: 'uuid',
+    pattern: UUID_V4_PATTERN,
   })
   @ValidateIf((dto: ListBooksQueryDto) => dto.authorId !== undefined)
   @IsUUID('4')
-  authorId?: string;
+  declare readonly authorId?: string;
 }

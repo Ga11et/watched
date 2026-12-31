@@ -1,9 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { FilesService } from '../../files/files.service';
+import { FileAttachmentsService } from '../../files/file-attachments.service';
 import type { UploadedFile } from '../../files/files.types';
 import type { UpdateMovieDto } from '../dto/body/update-movie.dto';
-import { DirectorsNotFoundError } from '../movies.errors';
 import { MoviesService } from '../movies.service';
 import type { UpdateMovieIds, UpdateMovieResult } from '../movies.types';
 
@@ -12,7 +11,7 @@ export class UpdateMovieAction {
   constructor(
     private readonly db: DataSource,
     private readonly movies: MoviesService,
-    private readonly files: FilesService,
+    private readonly files: FileAttachmentsService,
   ) {}
 
   async execute(
@@ -23,7 +22,7 @@ export class UpdateMovieAction {
     let newPoster: string | null = null;
     let previousPoster: string | null = null;
     try {
-      return await this.db.transaction<UpdateMovieResult>(async (manager) => {
+      return await this.db.transaction(async (manager) => {
         const movie = await this.movies.findByIdForUpdate(movieId, manager);
         if (!movie) {
           return {
@@ -68,7 +67,7 @@ export class UpdateMovieAction {
       if (newPoster) {
         await this.movies.removePoster(newPoster).catch(() => undefined);
       }
-      if (error instanceof DirectorsNotFoundError) {
+      if (this.movies.isMissingDirectorError(error)) {
         return {
           status: 'error',
           details: { code: 'directors_not_found' },

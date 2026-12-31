@@ -12,11 +12,13 @@ import { UserMovie } from './entities/user-movie.entity';
 import { UserSeries } from './entities/user-series.entity';
 import { UserGame } from './entities/user-game.entity';
 import type { AuthUser } from '../auth/auth.types';
-import { CreateUserBookDto } from './dto/create-user-book.dto';
+import type { CurrentUserBookDto } from './dto/response/current-user-book.dto';
+import type { UserBookEntryDto } from './dto/response/user-book-entry.dto';
+import type { CreateUserBookDto } from './dto/create-user-book.dto';
 import { CreateUserGameDto } from './dto/create-user-game.dto';
 import type { CreateUserMovieDto } from './dto/create-user-movie.dto';
 import { CreateUserSeriesDto } from './dto/create-user-series.dto';
-import { UpdateUserBookDto } from './dto/update-user-book.dto';
+import type { UpdateUserBookDto } from './dto/update-user-book.dto';
 import { UpdateUserGameDto } from './dto/update-user-game.dto';
 import type { UpdateUserMovieDto } from './dto/update-user-movie.dto';
 import { UpdateUserSeriesDto } from './dto/update-user-series.dto';
@@ -24,6 +26,8 @@ import { Book } from '../books/entities/book.entity';
 import { Author } from '../authors/entities/author.entity';
 import {
   toUserBookDto,
+  toCurrentUserBookDto,
+  toUserBookEntryDto,
   toUserGameDto,
   toUserSeriesDto,
 } from './user-lists.mapper';
@@ -60,15 +64,19 @@ export class UserListsService {
     }
   }
 
-  getCurrentUserBooks(userId: string): Promise<UserBook[]> {
-    return this.userBooksRepository.find({
+  async getCurrentUserBooks(userId: string): Promise<CurrentUserBookDto[]> {
+    const entries = await this.userBooksRepository.find({
       where: { userId },
       relations: { book: { authors: true } },
       order: { createdAt: 'DESC' },
     });
+    return entries.map(toCurrentUserBookDto);
   }
 
-  async getCurrentUserBook(userId: string, id: string): Promise<UserBook> {
+  async getCurrentUserBook(
+    userId: string,
+    id: string,
+  ): Promise<CurrentUserBookDto> {
     const book = await this.userBooksRepository.findOne({
       where: { userId, id },
       relations: { book: { authors: true } },
@@ -77,7 +85,7 @@ export class UserListsService {
     if (!book) {
       throw new NotFoundException('UserBook not found');
     }
-    return book;
+    return toCurrentUserBookDto(book);
   }
 
   async getUserBookStats(
@@ -112,7 +120,7 @@ export class UserListsService {
     actor: AuthUser,
     dto: CreateUserBookDto,
     cover?: Express.Multer.File,
-  ): Promise<UserBook> {
+  ): Promise<CurrentUserBookDto> {
     this.ensureCanMutate(actor);
 
     let book = await this.booksRepository.findOne({
@@ -152,10 +160,11 @@ export class UserListsService {
 
     const saved = await this.userBooksRepository.save(entity);
 
-    return this.userBooksRepository.findOneOrFail({
+    const entry = await this.userBooksRepository.findOneOrFail({
       where: { id: saved.id },
       relations: { book: { authors: true } },
     });
+    return toCurrentUserBookDto(entry);
   }
 
   private async resolveAuthors(authorIds?: string[]): Promise<Author[]> {
@@ -185,7 +194,7 @@ export class UserListsService {
     id: string,
     actor: AuthUser,
     dto: UpdateUserBookDto,
-  ): Promise<UserBook> {
+  ): Promise<UserBookEntryDto> {
     this.ensureCanMutate(actor);
 
     const entity = await this.userBooksRepository.findOne({ where: { id } });
@@ -205,7 +214,7 @@ export class UserListsService {
       entity.comment = dto.comment;
     }
 
-    return this.userBooksRepository.save(entity);
+    return toUserBookEntryDto(await this.userBooksRepository.save(entity));
   }
 
   async removeCurrentUserBook(

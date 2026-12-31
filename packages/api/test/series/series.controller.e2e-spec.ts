@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { Series } from '../../src/series/entities/series.entity';
 import { UserSeries } from '../../src/user-lists/entities/user-series.entity';
-import { User, UserRole } from '../../src/users/entities/user.entity';
+import { User } from '../../src/users/entities/user.entity';
+import { UserRole } from '../../src/users/users.constants';
 import {
   createActor,
   createActors,

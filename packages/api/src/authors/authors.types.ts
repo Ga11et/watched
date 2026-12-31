@@ -1,6 +1,11 @@
 import type { ActionResult } from '../common/action.types';
 import type { AuthorDto } from './dto/response/author.dto';
 
+export interface UpdateAuthorIds {
+  readonly ownerId: string;
+  readonly authorId: string;
+}
+
 export type CreateAuthorResult = Exclude<
   ActionResult<
     AuthorDto,
@@ -27,3 +32,12 @@ export type DeleteAuthorResult = Exclude<
   >,
   { status: 'skip' }
 >;
+
+export interface AuthorForBook {
+  readonly id: string;
+  readonly fullName: string;
+  readonly photo: string | null;
+  readonly comment: string | null;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+}

@@ -10,6 +10,7 @@ import {
   Min,
   ValidateIf,
 } from 'class-validator';
+import { UUID_V4_PATTERN } from '../../../common/utils/uuid.util';
 
 const sortFields = ['title', 'genre', 'releaseYear', 'createdAt'] as const;
 const sortOrders = ['ASC', 'DESC'] as const;
@@ -23,15 +24,16 @@ export class ListMoviesQueryDto {
   @ValidateIf((dto: ListMoviesQueryDto) => dto.search !== undefined)
   @Matches(/\S/, { message: 'Строка поиска не может быть пустой' })
   @IsString()
-  search?: string;
+  declare readonly search?: string;
 
   @ApiPropertyOptional({
-    description: 'ID режиссёра. В ответе остаются все режиссёры фильма',
+    description: 'UUID v4 режиссёра. В ответе остаются все режиссёры фильма',
     format: 'uuid',
+    pattern: UUID_V4_PATTERN,
   })
   @ValidateIf((dto: ListMoviesQueryDto) => dto.directorId !== undefined)
   @IsUUID('4')
-  directorId?: string;
+  declare readonly directorId?: string;
 
   @ApiPropertyOptional({
     description:
@@ -41,7 +43,7 @@ export class ListMoviesQueryDto {
   })
   @ValidateIf((dto: ListMoviesQueryDto) => dto.sortBy !== undefined)
   @IsIn(sortFields)
-  sortBy?: (typeof sortFields)[number];
+  declare readonly sortBy?: (typeof sortFields)[number];
 
   @ApiPropertyOptional({
     description:
@@ -50,7 +52,7 @@ export class ListMoviesQueryDto {
   })
   @ValidateIf((dto: ListMoviesQueryDto) => dto.sortOrder !== undefined)
   @IsIn(sortOrders)
-  sortOrder?: (typeof sortOrders)[number];
+  declare readonly sortOrder?: (typeof sortOrders)[number];
 
   @ApiPropertyOptional({
     description:
@@ -67,5 +69,5 @@ export class ListMoviesQueryDto {
   @Max(Number.MAX_SAFE_INTEGER)
   @Min(1)
   @IsInt()
-  limit?: number;
+  declare readonly limit?: number;
 }

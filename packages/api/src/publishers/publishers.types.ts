@@ -1,6 +1,11 @@
 import type { ActionResult } from '../common/action.types';
 import type { PublisherDetailsDto } from './dto/response/publisher-details.dto';
 
+export interface UpdatePublisherIds {
+  readonly ownerId: string;
+  readonly publisherId: string;
+}
+
 export type CreatePublisherResult = Exclude<
   ActionResult<
     PublisherDetailsDto,
@@ -27,3 +32,12 @@ export type DeletePublisherResult = Exclude<
   >,
   { status: 'skip' }
 >;
+
+export interface PublisherForGame {
+  readonly id: string;
+  readonly fullName: string;
+  readonly photo: string | null;
+  readonly comment: string | null;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+}

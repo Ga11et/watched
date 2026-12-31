@@ -6,7 +6,8 @@ import { Director } from '../../src/directors/entities/director.entity';
 import { MediaFile } from '../../src/files/entities/media-file.entity';
 import { Movie } from '../../src/movies/entities/movie.entity';
 import { UserMovie } from '../../src/user-lists/entities/user-movie.entity';
-import { User, UserRole } from '../../src/users/entities/user.entity';
+import { User } from '../../src/users/entities/user.entity';
+import { UserRole } from '../../src/users/users.constants';
 import {
   type Actor,
   type Actors,
@@ -243,7 +244,19 @@ describe('DirectorsController (e2e)', () => {
     ...row,
     original: director(`Validation ${index}`, { comment: 'Исходный' }),
   }));
+  const sharedPhotos = ['замена', 'снятие', 'удаление карточки'].map(
+    (operation, index) => {
+      const photo = `/uploads/directors/${randomUUID()}.png`;
+      return {
+        operation,
+        photo,
+        first: director(`Legacy ${index} A`, { photo }),
+        second: director(`Legacy ${index} B`, { photo }),
+      };
+    },
+  );
   const catalog = [
+    ...sharedPhotos.flatMap(({ first, second }) => [first, second]),
     agnes,
     joel,
     ethan,
@@ -410,6 +423,7 @@ describe('DirectorsController (e2e)', () => {
 
   describe('OpenAPI режиссёров', () => {
     let document: OpenAPIObject;
+    const uuidV4Pattern: unknown = expect.stringContaining('-4[0-9a-fA-F]');
     const directorRef = { $ref: '#/components/schemas/DirectorDto' };
     const statsRef = { $ref: '#/components/schemas/DirectorStatsDto' };
     const errorRef = { $ref: '#/components/schemas/ApiErrorDto' };
@@ -468,6 +482,7 @@ describe('DirectorsController (e2e)', () => {
           },
         });
         const schema = document.components?.schemas?.[dto];
+        expect(schema).toHaveProperty('additionalProperties', false);
         if (method === 'post') {
           expect(schema).toHaveProperty('required', ['fullName']);
         } else {
@@ -477,7 +492,12 @@ describe('DirectorsController (e2e)', () => {
           properties: {
             fullName: { type: 'string', pattern: '\\S' },
             comment: { type: 'string', nullable: true },
-            photoId: { type: 'string', format: 'uuid', nullable: true },
+            photoId: {
+              type: 'string',
+              format: 'uuid',
+              nullable: true,
+              pattern: uuidV4Pattern,
+            },
           },
         });
         expect(schema).not.toHaveProperty('properties.fullName.nullable', true);
@@ -492,21 +512,21 @@ describe('DirectorsController (e2e)', () => {
         path: '/directors',
         status: 200,
         schema: { type: 'array', items: directorRef },
-        errors: [422],
+        errors: [403, 422],
       },
       {
         method: 'get',
         path: '/directors/stats',
         status: 200,
         schema: statsRef,
-        errors: [],
+        errors: [403],
       },
       {
         method: 'get',
         path: '/directors/{id}',
         status: 200,
         schema: directorRef,
-        errors: [404],
+        errors: [403, 404],
       },
       {
         method: 'post',
@@ -1454,6 +1474,38 @@ describe('DirectorsController (e2e)', () => {
         .expect(404, notFound(MISSING_ID));
     });
   });
+
+  it.each(sharedPhotos)(
+    'сохраняет общий файл до снятия последней привязки ($operation)',
+    async ({ operation, photo, first, second }) => {
+      await mkdir('uploads/directors', { recursive: true });
+      await writeFile(photo.slice(1), PNG_IMAGE);
+      try {
+        await request(api.server).get(photo).expect(200, PNG_IMAGE);
+        if (operation === 'удаление карточки') {
+          await request(api.server)
+            .delete(`/directors/${first.id}`)
+            .auth(actors.admin.token, { type: 'bearer' })
+            .expect(204);
+        } else {
+          const photoId = operation === 'замена' ? await uploadPhoto() : null;
+          await editDirector(first.id).send({ photoId }).expect(200);
+        }
+
+        const remaining = await readDirector(second.id).expect(200);
+        expect(remaining.body).toHaveProperty('photo', photo);
+        await request(api.server).get(photo).expect(200, PNG_IMAGE);
+        await editDirector(second.id).send({ photoId: null }).expect(200);
+        await request(api.server).get(photo).expect(404);
+      } finally {
+        if (operation === 'замена') {
+          await editDirector(first.id).send({ photoId: null });
+        }
+        await saveDirectors(first, second);
+        await rm(photo.slice(1), { force: true });
+      }
+    },
+  );
 
   describe('DELETE /directors/:id', () => {
     it('при отказе БД на COMMIT сохраняет режиссёра, фотографию и связь с фильмом', async () => {

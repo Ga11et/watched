@@ -22,7 +22,7 @@ export class ListPublishersQueryDto {
   @ValidateIf((dto: ListPublishersQueryDto) => dto.search !== undefined)
   @Matches(/\S/, { message: 'Строка поиска не может быть пустой' })
   @IsString()
-  search?: string;
+  declare readonly search?: string;
 
   @ApiPropertyOptional({
     description: 'Поле сортировки. При равенстве значений сортируем по ID',
@@ -31,7 +31,7 @@ export class ListPublishersQueryDto {
   })
   @ValidateIf((dto: ListPublishersQueryDto) => dto.sortBy !== undefined)
   @IsIn(sortFields)
-  sortBy?: (typeof sortFields)[number];
+  declare readonly sortBy?: (typeof sortFields)[number];
 
   @ApiPropertyOptional({
     description: 'Направление сортировки',
@@ -40,7 +40,7 @@ export class ListPublishersQueryDto {
   })
   @ValidateIf((dto: ListPublishersQueryDto) => dto.sortOrder !== undefined)
   @IsIn(sortOrders)
-  sortOrder?: (typeof sortOrders)[number];
+  declare readonly sortOrder?: (typeof sortOrders)[number];
 
   @ApiPropertyOptional({
     description:
@@ -57,5 +57,5 @@ export class ListPublishersQueryDto {
   @Max(Number.MAX_SAFE_INTEGER)
   @Min(1)
   @IsInt()
-  limit?: number;
+  declare readonly limit?: number;
 }

@@ -41,7 +41,9 @@ export class DeleteDeveloperAction {
       };
     } finally {
       if (photoToRemove !== null) {
-        await this.developers.removePhoto(photoToRemove).catch(() => undefined);
+        await this.developers
+          .removeUnusedPhoto(photoToRemove)
+          .catch(() => undefined);
       }
     }
   }

@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { BookInUseError } from '../books.errors';
 import { BooksService } from '../books.service';
 import type { DeleteBookResult } from '../books.types';
 
@@ -27,11 +28,11 @@ export class DeleteBookAction {
       });
     } catch (error: unknown) {
       coverToRemove = null;
-      if (this.books.getWriteConflict(error) === 'book_in_use') {
+      if (error instanceof BookInUseError) {
         return {
           status: 'error',
           details: { code: 'book_in_use' },
-          message: 'Книга используется в пользовательских списках',
+          message: error.message,
         };
       }
       return {

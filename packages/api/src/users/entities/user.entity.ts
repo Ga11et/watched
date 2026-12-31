@@ -7,35 +7,32 @@ import {
 } from 'typeorm';
 import { UserRole } from '../users.constants';
 
-// Совместимость с импортами в остальных модулях.
-export { UserRole };
-
 @Entity()
 export class User {
   @PrimaryGeneratedColumn('uuid')
-  id!: string;
+  declare id: string;
 
   @Column({ type: 'text', nullable: true })
-  username!: string | null;
+  declare username: string | null;
 
   @Column({ type: 'text', nullable: true })
-  email!: string | null;
+  declare email: string | null;
 
   @Column({ type: 'text', select: false })
-  passwordHash!: string;
+  declare passwordHash: string;
 
   @Column({ type: 'text' })
-  name!: string;
+  declare name: string;
 
   @Column({ type: 'varchar', enum: UserRole, default: UserRole.USER })
-  role!: UserRole;
+  declare role: UserRole;
 
   @Column({ type: 'boolean', default: true })
-  isActive!: boolean;
+  declare isActive: boolean;
 
   @CreateDateColumn()
-  createdAt!: Date;
+  declare createdAt: Date;
 
   @UpdateDateColumn()
-  updatedAt!: Date;
+  declare updatedAt: Date;
 }

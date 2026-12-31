@@ -14,7 +14,7 @@ export class DeleteMovieAction {
   async execute(id: string): Promise<DeleteMovieResult> {
     let posterToRemove: string | null = null;
     try {
-      return await this.db.transaction<DeleteMovieResult>(async (manager) => {
+      return await this.db.transaction(async (manager) => {
         const movie = await this.movies.findByIdForUpdate(id, manager);
         if (!movie) {
           return {

@@ -19,7 +19,7 @@ export class ListUsersQueryDto {
   @ValidateIf((dto: ListUsersQueryDto) => dto.search !== undefined)
   @Matches(/\S/, { message: 'Строка поиска не может быть пустой' })
   @IsString()
-  search?: string;
+  declare readonly search?: string;
 
   @ApiPropertyOptional({
     description: 'Фильтр по роли применяется только для ADMIN',
@@ -27,7 +27,7 @@ export class ListUsersQueryDto {
   })
   @ValidateIf((dto: ListUsersQueryDto) => dto.role !== undefined)
   @IsEnum(UserRole)
-  role?: UserRole;
+  declare readonly role?: UserRole;
 
   @ApiPropertyOptional({
     description:
@@ -41,5 +41,5 @@ export class ListUsersQueryDto {
     return value;
   })
   @IsBoolean({ message: 'Validation failed (boolean string is expected)' })
-  isActive?: boolean;
+  declare readonly isActive?: boolean;
 }

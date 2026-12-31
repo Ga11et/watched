@@ -1,14 +1,8 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { UserEntryDto } from './user-entry.dto';
 import { UserListBookDto } from '../../../books/dto/response/user-list-book.dto';
+import { UserBookEntryDto } from './user-book-entry.dto';
 
-export class UserBookDto extends UserEntryDto {
-  @ApiProperty({ format: 'uuid' })
-  bookId: string;
-
-  @ApiProperty({ type: String, nullable: true, format: 'date-time' })
-  readAt: string | null;
-
+export class UserBookDto extends UserBookEntryDto {
   @ApiProperty({ type: UserListBookDto })
-  book: UserListBookDto;
+  declare book: UserListBookDto;
 }

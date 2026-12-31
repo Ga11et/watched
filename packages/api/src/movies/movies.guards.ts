@@ -4,7 +4,7 @@ import {
   UnsupportedMediaTypeException,
 } from '@nestjs/common';
 import type { RequestWithUser } from '../auth/auth.types';
-import { UserRole } from '../users/entities/user.entity';
+import { UserRole } from '../users/users.constants';
 
 export const catalogReaderGuard: CanActivate = {
   canActivate(context) {

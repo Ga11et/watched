@@ -1,10 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { FilesService } from '../../files/files.service';
+import { FileAttachmentsService } from '../../files/file-attachments.service';
 import type { UploadedFile } from '../../files/files.types';
 import type { CreateMovieDto } from '../dto/body/create-movie.dto';
 import { Movie } from '../entities/movie.entity';
-import { DirectorsNotFoundError } from '../movies.errors';
 import { MoviesService } from '../movies.service';
 import type { CreateMovieResult } from '../movies.types';
 
@@ -13,7 +12,7 @@ export class CreateMovieAction {
   constructor(
     private readonly db: DataSource,
     private readonly movies: MoviesService,
-    private readonly files: FilesService,
+    private readonly files: FileAttachmentsService,
   ) {}
 
   async execute(
@@ -23,7 +22,7 @@ export class CreateMovieAction {
     let upload: UploadedFile | null = null;
     let newPoster: string | null = null;
     try {
-      return await this.db.transaction<CreateMovieResult>(async (manager) => {
+      return await this.db.transaction(async (manager) => {
         if (dto.posterId != null) {
           upload = await this.files.take(
             { ownerId, fileId: dto.posterId },
@@ -53,7 +52,7 @@ export class CreateMovieAction {
       if (newPoster) {
         await this.movies.removePoster(newPoster).catch(() => undefined);
       }
-      if (error instanceof DirectorsNotFoundError) {
+      if (this.movies.isMissingDirectorError(error)) {
         return {
           status: 'error',
           details: { code: 'directors_not_found' },

@@ -1,11 +1,12 @@
 import type { OpenAPIObject } from '@nestjs/swagger';
 import { randomUUID } from 'node:crypto';
-import { access, readdir, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import request from 'supertest';
 import { Author } from '../../src/authors/entities/author.entity';
 import { Book } from '../../src/books/entities/book.entity';
 import { MediaFile } from '../../src/files/entities/media-file.entity';
-import { User, UserRole } from '../../src/users/entities/user.entity';
+import { User } from '../../src/users/entities/user.entity';
+import { UserRole } from '../../src/users/users.constants';
 import {
   type Actor,
   type Actors,
@@ -151,7 +152,10 @@ describe('AuthorsController (e2e)', () => {
   const legacyEdit = author('Louisa May Alcott');
   const deniedEdit = author('Virginia Woolf');
   const arrayEdit = author('Toni Morrison');
-  const emptyEdit = author('Daphne du Maurier');
+  const concurrentEdit = author('F. Herbert');
+  const emptyEdit = author('Daphne du Maurier', {
+    updatedAt: '2100-01-01T00:00:00.000Z',
+  });
   const repeatedEdit = author('Iris Murdoch', { comment: 'Без изменений' });
   const alreadyCleared = author('Sylvia Plath');
 
@@ -213,7 +217,19 @@ describe('AuthorsController (e2e)', () => {
     ...row,
     original: author(`Validation ${index}`, { comment: 'Исходный' }),
   }));
+  const sharedPhotos = ['замена', 'снятие', 'удаление карточки'].map(
+    (operation, index) => {
+      const photo = `/uploads/authors/${randomUUID()}.png`;
+      return {
+        operation,
+        photo,
+        first: author(`Legacy ${index} A`, { photo }),
+        second: author(`Legacy ${index} B`, { photo }),
+      };
+    },
+  );
   const catalog = [
+    ...sharedPhotos.flatMap(({ first, second }) => [first, second]),
     neil,
     terry,
     boris,
@@ -234,6 +250,7 @@ describe('AuthorsController (e2e)', () => {
     legacyEdit,
     deniedEdit,
     arrayEdit,
+    concurrentEdit,
     emptyEdit,
     repeatedEdit,
     alreadyCleared,
@@ -352,6 +369,7 @@ describe('AuthorsController (e2e)', () => {
 
   describe('OpenAPI авторов', () => {
     let document: OpenAPIObject;
+    const uuidV4Pattern: unknown = expect.stringContaining('-4[0-9a-fA-F]');
     const authorRef = { $ref: '#/components/schemas/AuthorDto' };
     const statsRef = { $ref: '#/components/schemas/AuthorStatsDto' };
     const errorRef = { $ref: '#/components/schemas/ApiErrorDto' };
@@ -410,6 +428,7 @@ describe('AuthorsController (e2e)', () => {
           },
         });
         const schema = document.components?.schemas?.[dto];
+        expect(schema).toHaveProperty('additionalProperties', false);
         if (method === 'post') {
           expect(schema).toHaveProperty('required', ['fullName']);
         } else {
@@ -419,7 +438,12 @@ describe('AuthorsController (e2e)', () => {
           properties: {
             fullName: { type: 'string', pattern: '\\S' },
             comment: { type: 'string', nullable: true },
-            photoId: { type: 'string', format: 'uuid', nullable: true },
+            photoId: {
+              type: 'string',
+              format: 'uuid',
+              nullable: true,
+              pattern: uuidV4Pattern,
+            },
           },
         });
         expect(schema).not.toHaveProperty('properties.fullName.nullable', true);
@@ -434,21 +458,21 @@ describe('AuthorsController (e2e)', () => {
         path: '/authors',
         status: 200,
         schema: { type: 'array', items: authorRef },
-        errors: [422],
+        errors: [403, 422],
       },
       {
         method: 'get',
         path: '/authors/stats',
         status: 200,
         schema: statsRef,
-        errors: [],
+        errors: [403],
       },
       {
         method: 'get',
         path: '/authors/{id}',
         status: 200,
         schema: authorRef,
-        errors: [404],
+        errors: [403, 404],
       },
       {
         method: 'post',
@@ -1089,9 +1113,9 @@ describe('AuthorsController (e2e)', () => {
             .send(fields)
             .expect(200);
           expect(response.body).toEqual({ ...original, updatedAt: timestamp });
-          expect(response.body).not.toHaveProperty(
-            'updatedAt',
-            original.updatedAt,
+          const { updatedAt } = response.body as AuthorBody;
+          expect(Date.parse(updatedAt)).toBeGreaterThan(
+            Date.parse(original.updatedAt),
           );
           await readAuthor(original.id).expect(200, response.body);
         } finally {
@@ -1139,6 +1163,30 @@ describe('AuthorsController (e2e)', () => {
         await readAuthor(original.id).expect(200, response.body);
       } finally {
         await saveAuthors(original);
+      }
+    });
+
+    it('сохраняет оба изменения при одновременных PATCH разных полей', async () => {
+      const { id } = concurrentEdit;
+      const fullName = 'Frank Herbert';
+      const comment = 'Дюна';
+      try {
+        const responses = await Promise.all([
+          editAuthor(id).send({ fullName }).expect(200),
+          editAuthor(id).send({ comment }).expect(200),
+        ]);
+        const times = responses.map(
+          ({ body }) => (body as AuthorBody).updatedAt,
+        );
+        expect(new Set(times).size).toBe(2);
+        await readAuthor(id).expect(200, {
+          ...concurrentEdit,
+          fullName,
+          comment,
+          updatedAt: times.sort().at(-1),
+        });
+      } finally {
+        await saveAuthors(concurrentEdit);
       }
     });
 
@@ -1321,6 +1369,38 @@ describe('AuthorsController (e2e)', () => {
         .expect(404, notFound(MISSING_ID));
     });
   });
+
+  it.each(sharedPhotos)(
+    'сохраняет общий файл до снятия последней привязки ($operation)',
+    async ({ operation, photo, first, second }) => {
+      await mkdir('uploads/authors', { recursive: true });
+      await writeFile(photo.slice(1), PNG_IMAGE);
+      try {
+        await request(api.server).get(photo).expect(200, PNG_IMAGE);
+        if (operation === 'удаление карточки') {
+          await request(api.server)
+            .delete(`/authors/${first.id}`)
+            .auth(actors.admin.token, { type: 'bearer' })
+            .expect(204);
+        } else {
+          const photoId = operation === 'замена' ? await uploadPhoto() : null;
+          await editAuthor(first.id).send({ photoId }).expect(200);
+        }
+
+        const remaining = await readAuthor(second.id).expect(200);
+        expect(remaining.body).toHaveProperty('photo', photo);
+        await request(api.server).get(photo).expect(200, PNG_IMAGE);
+        await editAuthor(second.id).send({ photoId: null }).expect(200);
+        await request(api.server).get(photo).expect(404);
+      } finally {
+        if (operation === 'замена') {
+          await editAuthor(first.id).send({ photoId: null });
+        }
+        await saveAuthors(first, second);
+        await rm(photo.slice(1), { force: true });
+      }
+    },
+  );
 
   describe('DELETE /authors/:id', () => {
     it('при отказе БД на COMMIT сохраняет автора и его фотографию', async () => {

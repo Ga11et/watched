@@ -1,6 +1,7 @@
-import { ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiPropertyOptional, ApiSchema } from '@nestjs/swagger';
 import { IsOptional, IsString, ValidateIf } from 'class-validator';
 
+@ApiSchema({ additionalProperties: false })
 export class UpdateUserDto {
   @ApiPropertyOptional({
     description: 'Отображаемое имя пользователя',
@@ -10,7 +11,7 @@ export class UpdateUserDto {
   })
   @ValidateIf((dto: UpdateUserDto) => dto.name !== undefined)
   @IsString()
-  name?: string;
+  declare readonly name?: string;
 
   @ApiPropertyOptional({
     description: 'Уникальный username пользователя',
@@ -23,7 +24,7 @@ export class UpdateUserDto {
   })
   @IsOptional()
   @IsString()
-  username?: string | null;
+  declare readonly username?: string | null;
 
   @ApiPropertyOptional({
     description: 'Email пользователя',
@@ -34,5 +35,5 @@ export class UpdateUserDto {
   })
   @IsOptional()
   @IsString()
-  email?: string | null;
+  declare readonly email?: string | null;
 }

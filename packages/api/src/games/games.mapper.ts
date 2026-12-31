@@ -1,36 +1,36 @@
-import type { DeveloperGameDto } from './dto/response/developer-game.dto';
-import type { PublisherGameDto } from './dto/response/publisher-game.dto';
-import type { GameForDeveloper, GameForPublisher } from './games.types';
+import { toGameDeveloperDto } from '../developers/developers.mapper';
+import { toGamePublisherDto } from '../publishers/publishers.mapper';
+import type { GameStatsDto } from './dto/response/game-stats.dto';
+import type { GameDto } from './dto/response/game.dto';
+import type { Game } from './entities/game.entity';
+import type { GameStats } from './games.types';
 
-// При чтении столбца date TypeORM уже возвращает календарную дату YYYY-MM-DD.
-function calendarDate(value: string | Date | null): string | null {
-  return value instanceof Date ? value.toISOString().slice(0, 10) : value;
-}
-
-export function toPublisherGameDto(game: GameForPublisher): PublisherGameDto {
+export function toGameDto(game: Game): GameDto {
+  if (!game.publishers || !game.developers) {
+    throw new Error('Не загружены издатели или разработчики игры');
+  }
   return {
     id: game.id,
     title: game.title,
-    completionDate: calendarDate(game.completionDate),
+    completionDate:
+      game.completionDate instanceof Date
+        ? game.completionDate.toISOString()
+        : game.completionDate,
     playTimeHours: game.playTimeHours,
     comment: game.comment,
     rating: game.rating,
     cover: game.cover,
+    publishers: game.publishers.map(toGamePublisherDto),
+    developers: game.developers.map(toGameDeveloperDto),
     createdAt: game.createdAt.toISOString(),
     updatedAt: game.updatedAt.toISOString(),
   };
 }
 
-export function toDeveloperGameDto(game: GameForDeveloper): DeveloperGameDto {
-  return {
-    id: game.id,
-    title: game.title,
-    completionDate: calendarDate(game.completionDate),
-    playTimeHours: game.playTimeHours,
-    comment: game.comment,
-    rating: game.rating,
-    cover: game.cover,
-    createdAt: game.createdAt.toISOString(),
-    updatedAt: game.updatedAt.toISOString(),
-  };
+export function toGameStatsDto({
+  total,
+  thisMonth,
+  avgRating,
+}: GameStats): GameStatsDto {
+  return { total, thisMonth, avgRating };
 }

@@ -1,12 +1,13 @@
 import type { OpenAPIObject } from '@nestjs/swagger';
 import { randomUUID } from 'node:crypto';
-import { access, readdir, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import request from 'supertest';
 import { Developer } from '../../src/developers/entities/developer.entity';
 import { MediaFile } from '../../src/files/entities/media-file.entity';
 import { Game } from '../../src/games/entities/game.entity';
 import { Publisher } from '../../src/publishers/entities/publisher.entity';
-import { User, UserRole } from '../../src/users/entities/user.entity';
+import { User } from '../../src/users/entities/user.entity';
+import { UserRole } from '../../src/users/users.constants';
 import {
   type Actor,
   type Actors,
@@ -261,7 +262,19 @@ describe('DevelopersController (e2e)', () => {
     ...row,
     original: developer(`Validation ${index}`, { comment: 'Исходный' }),
   }));
+  const sharedPhotos = ['замена', 'снятие', 'удаление карточки'].map(
+    (operation, index) => {
+      const photo = `/uploads/developers/${randomUUID()}.png`;
+      return {
+        operation,
+        photo,
+        first: developer(`Legacy ${index} A`, { photo }),
+        second: developer(`Legacy ${index} B`, { photo }),
+      };
+    },
+  );
   const catalog = [
+    ...sharedPhotos.flatMap(({ first, second }) => [first, second]),
     shared,
     partner,
     beacon,
@@ -424,6 +437,7 @@ describe('DevelopersController (e2e)', () => {
 
   describe('OpenAPI разработчиков', () => {
     let document: OpenAPIObject;
+    const uuidV4Pattern: unknown = expect.stringContaining('-4[0-9a-fA-F]');
     const developerRef = { $ref: '#/components/schemas/DeveloperDto' };
     const detailsRef = { $ref: '#/components/schemas/DeveloperDetailsDto' };
     const statsRef = { $ref: '#/components/schemas/DeveloperStatsDto' };
@@ -483,6 +497,7 @@ describe('DevelopersController (e2e)', () => {
           },
         });
         const schema = document.components?.schemas?.[dto];
+        expect(schema).toHaveProperty('additionalProperties', false);
         if (method === 'post') {
           expect(schema).toHaveProperty('required', ['fullName']);
         } else {
@@ -492,7 +507,12 @@ describe('DevelopersController (e2e)', () => {
           properties: {
             fullName: { type: 'string', pattern: '\\S' },
             comment: { type: 'string', nullable: true },
-            photoId: { type: 'string', format: 'uuid', nullable: true },
+            photoId: {
+              type: 'string',
+              format: 'uuid',
+              nullable: true,
+              pattern: uuidV4Pattern,
+            },
           },
         });
         expect(schema).not.toHaveProperty('properties.fullName.nullable', true);
@@ -508,21 +528,21 @@ describe('DevelopersController (e2e)', () => {
         path: '/developers',
         status: 200,
         schema: { type: 'array', items: developerRef },
-        errors: [422],
+        errors: [403, 422],
       },
       {
         method: 'get',
         path: '/developers/stats',
         status: 200,
         schema: statsRef,
-        errors: [],
+        errors: [403],
       },
       {
         method: 'get',
         path: '/developers/{id}',
         status: 200,
         schema: detailsRef,
-        errors: [404],
+        errors: [403, 404],
       },
       {
         method: 'post',
@@ -1564,6 +1584,38 @@ describe('DevelopersController (e2e)', () => {
         .expect(404, notFound(MISSING_ID));
     });
   });
+
+  it.each(sharedPhotos)(
+    'сохраняет общий файл до снятия последней привязки ($operation)',
+    async ({ operation, photo, first, second }) => {
+      await mkdir('uploads/developers', { recursive: true });
+      await writeFile(photo.slice(1), PNG_IMAGE);
+      try {
+        await request(api.server).get(photo).expect(200, PNG_IMAGE);
+        if (operation === 'удаление карточки') {
+          await request(api.server)
+            .delete(`/developers/${first.id}`)
+            .auth(actors.admin.token, { type: 'bearer' })
+            .expect(204);
+        } else {
+          const photoId = operation === 'замена' ? await uploadPhoto() : null;
+          await editDeveloper(first.id).send({ photoId }).expect(200);
+        }
+
+        const remaining = await readDeveloper(second.id).expect(200);
+        expect(remaining.body).toHaveProperty('photo', photo);
+        await request(api.server).get(photo).expect(200, PNG_IMAGE);
+        await editDeveloper(second.id).send({ photoId: null }).expect(200);
+        await request(api.server).get(photo).expect(404);
+      } finally {
+        if (operation === 'замена') {
+          await editDeveloper(first.id).send({ photoId: null });
+        }
+        await saveDevelopers(first, second);
+        await rm(photo.slice(1), { force: true });
+      }
+    },
+  );
 
   describe('DELETE /developers/:id', () => {
     it('при отказе БД на COMMIT сохраняет разработчика и его логотип', async () => {

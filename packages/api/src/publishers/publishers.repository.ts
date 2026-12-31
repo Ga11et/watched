@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { type EntityManager, Repository } from 'typeorm';
+import { type EntityManager, In, Repository } from 'typeorm';
 import type { ListPublishersQueryDto } from './dto/query/list-publishers-query.dto';
 import { Publisher } from './entities/publisher.entity';
 
@@ -28,6 +28,22 @@ export class PublishersRepository {
       .addOrderBy('publisher.id', 'ASC')
       .limit(limit)
       .getMany();
+  }
+
+  findIdsForUpdate(
+    ids: readonly string[],
+    manager: EntityManager,
+  ): Promise<Pick<Publisher, 'id'>[]> {
+    return manager.find(Publisher, {
+      select: { id: true },
+      where: { id: In(ids) },
+      order: { id: 'ASC' },
+      lock: { mode: 'for_key_share' },
+    });
+  }
+
+  isPhotoInUse(photo: string): Promise<boolean> {
+    return this.publishers.existsBy({ photo });
   }
 
   count(): Promise<number> {

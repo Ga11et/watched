@@ -1,9 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { FilesService } from '../../files/files.service';
+import { FileAttachmentsService } from '../../files/file-attachments.service';
 import type { UploadedFile } from '../../files/files.types';
 import { BooksService } from '../books.service';
-import type { UpdateBookResult } from '../books.types';
+import type { UpdateBookIds, UpdateBookResult } from '../books.types';
 import type { UpdateBookDto } from '../dto/body/update-book.dto';
 
 @Injectable()
@@ -11,11 +11,11 @@ export class UpdateBookAction {
   constructor(
     private readonly db: DataSource,
     private readonly books: BooksService,
-    private readonly files: FilesService,
+    private readonly files: FileAttachmentsService,
   ) {}
 
   async execute(
-    ids: { readonly ownerId: string; readonly bookId: string },
+    { bookId, ownerId }: UpdateBookIds,
     dto: UpdateBookDto,
   ): Promise<UpdateBookResult> {
     let upload: UploadedFile | null = null;
@@ -23,19 +23,19 @@ export class UpdateBookAction {
     let previousCover: string | null = null;
     try {
       return await this.db.transaction(async (manager) => {
-        const book = await this.books.findByIdForUpdate(ids.bookId, manager);
+        const book = await this.books.findByIdForUpdate(bookId, manager);
         if (!book) {
           return {
             status: 'error',
             details: { code: 'book_not_found' },
-            message: `Книга с ID ${ids.bookId} не найдена`,
+            message: `Книга с ID ${bookId} не найдена`,
           };
         }
 
         if (dto.coverId !== undefined) {
           if (dto.coverId !== null) {
             upload = await this.files.take(
-              { ownerId: ids.ownerId, fileId: dto.coverId },
+              { ownerId, fileId: dto.coverId },
               manager,
             );
             if (!upload) {
@@ -72,7 +72,7 @@ export class UpdateBookAction {
       if (newCover) {
         await this.books.removeCover(newCover).catch(() => undefined);
       }
-      if (this.books.getWriteConflict(error) === 'authors_not_found') {
+      if (this.books.isMissingAuthorError(error)) {
         return {
           status: 'error',
           details: { code: 'authors_not_found' },

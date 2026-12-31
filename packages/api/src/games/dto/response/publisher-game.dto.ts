@@ -2,29 +2,29 @@ import { ApiProperty } from '@nestjs/swagger';
 
 export class PublisherGameDto {
   @ApiProperty({ format: 'uuid' })
-  id: string;
+  declare id: string;
 
   @ApiProperty()
-  title: string;
+  declare title: string;
 
   @ApiProperty({ type: String, format: 'date', nullable: true })
-  completionDate: string | null;
+  declare completionDate: string | null;
 
   @ApiProperty({ type: Number, nullable: true })
-  playTimeHours: number | null;
+  declare playTimeHours: number | null;
 
   @ApiProperty({ type: String, nullable: true })
-  comment: string | null;
+  declare comment: string | null;
 
   @ApiProperty({ type: 'integer', nullable: true })
-  rating: number | null;
+  declare rating: number | null;
 
   @ApiProperty({ type: String, nullable: true })
-  cover: string | null;
+  declare cover: string | null;
 
   @ApiProperty({ format: 'date-time' })
-  createdAt: string;
+  declare createdAt: string;
 
   @ApiProperty({ format: 'date-time' })
-  updatedAt: string;
+  declare updatedAt: string;
 }

@@ -1,6 +1,11 @@
-import { toUserListBookDto } from '../books/books.mapper';
+import {
+  toCurrentUserListBookDto,
+  toUserListBookDto,
+} from '../books/books.mapper';
 import { toUserListMovieDto } from '../movies/movies.mapper';
 import type { MovieForList } from '../movies/movies.types';
+import type { CurrentUserBookDto } from './dto/response/current-user-book.dto';
+import type { UserBookEntryDto } from './dto/response/user-book-entry.dto';
 import type { UserBookDto } from './dto/response/user-book.dto';
 import type { UserGameDto } from './dto/response/user-game.dto';
 import type { UserMovieDto } from './dto/response/user-movie.dto';
@@ -34,13 +39,27 @@ export function toUserMovieDto(
   };
 }
 
-export function toUserBookDto(entry: UserBook): UserBookDto {
-  if (!entry.book) throw new Error('Не загружена книга для записи списка');
+export function toUserBookEntryDto(entry: UserBook): UserBookEntryDto {
   return {
     ...entryFields(entry),
     bookId: entry.bookId,
     readAt: entry.readAt?.toISOString() ?? null,
+  };
+}
+
+export function toUserBookDto(entry: UserBook): UserBookDto {
+  if (!entry.book) throw new Error('Не загружена книга для записи списка');
+  return {
+    ...toUserBookEntryDto(entry),
     book: toUserListBookDto(entry.book),
+  };
+}
+
+export function toCurrentUserBookDto(entry: UserBook): CurrentUserBookDto {
+  if (!entry.book) throw new Error('Не загружена книга для записи списка');
+  return {
+    ...toUserBookEntryDto(entry),
+    book: toCurrentUserListBookDto(entry.book),
   };
 }
 

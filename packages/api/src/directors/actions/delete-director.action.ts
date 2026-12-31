@@ -37,7 +37,9 @@ export class DeleteDirectorAction {
       };
     } finally {
       if (photoToRemove !== null) {
-        await this.directors.removePhoto(photoToRemove).catch(() => undefined);
+        await this.directors
+          .removeUnusedPhoto(photoToRemove)
+          .catch(() => undefined);
       }
     }
   }

@@ -9,7 +9,8 @@ import { UserBook } from '../../src/user-lists/entities/user-book.entity';
 import { UserGame } from '../../src/user-lists/entities/user-game.entity';
 import { UserMovie } from '../../src/user-lists/entities/user-movie.entity';
 import { UserSeries } from '../../src/user-lists/entities/user-series.entity';
-import { User, UserRole } from '../../src/users/entities/user.entity';
+import { User } from '../../src/users/entities/user.entity';
+import { UserRole } from '../../src/users/users.constants';
 import {
   type Actor,
   type Actors,
@@ -545,6 +546,7 @@ describe('UsersController (e2e)', () => {
 
     it('различает пропуск и null в PATCH и отделяет изменение роли', () => {
       const patch = document.components?.schemas?.UpdateUserDto;
+      expect(patch).toHaveProperty('additionalProperties', false);
       expect(patch).not.toHaveProperty('required');
       expect(patch).toMatchObject({
         properties: {
@@ -564,6 +566,7 @@ describe('UsersController (e2e)', () => {
       expect(patch).not.toHaveProperty('properties.isActive');
       expect(patch).not.toHaveProperty('properties.passwordHash');
       const changeRole = document.components?.schemas?.ChangeUserRoleDto;
+      expect(changeRole).toHaveProperty('additionalProperties', false);
       expect(changeRole).toMatchObject({
         required: ['role'],
         properties: { role: { type: 'string', enum: roles } },

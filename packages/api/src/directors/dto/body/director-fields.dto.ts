@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsOptional, IsString, IsUUID, Matches } from 'class-validator';
+import { UUID_V4_PATTERN } from '../../../common/utils/uuid.util';
 
 export class DirectorFieldsDto {
   @ApiProperty({
@@ -9,7 +10,7 @@ export class DirectorFieldsDto {
   })
   @Matches(/\S/, { message: 'Имя режиссёра не может быть пустым' })
   @IsString()
-  fullName: string;
+  declare readonly fullName: string;
 
   @ApiPropertyOptional({
     description: 'Комментарий к режиссёру',
@@ -19,16 +20,17 @@ export class DirectorFieldsDto {
   })
   @IsOptional()
   @IsString()
-  comment?: string | null;
+  declare readonly comment?: string | null;
 
   @ApiPropertyOptional({
     type: String,
     format: 'uuid',
+    pattern: UUID_V4_PATTERN,
     nullable: true,
     description:
-      'UUID v4 загрузки из POST /files. При обновлении пропуск сохраняет фото, null снимает его',
+      'Одноразовый UUID v4 собственной загрузки из POST /files. При обновлении пропуск сохраняет фото, null снимает его',
   })
   @IsOptional()
   @IsUUID('4')
-  photoId?: string | null;
+  declare readonly photoId?: string | null;
 }

@@ -7,7 +7,8 @@ import { Author } from '../../src/authors/entities/author.entity';
 import { Book } from '../../src/books/entities/book.entity';
 import { MediaFile } from '../../src/files/entities/media-file.entity';
 import { UserBook } from '../../src/user-lists/entities/user-book.entity';
-import { User, UserRole } from '../../src/users/entities/user.entity';
+import { User } from '../../src/users/entities/user.entity';
+import { UserRole } from '../../src/users/users.constants';
 import {
   type Actor,
   type Actors,
@@ -676,6 +677,7 @@ describe('BooksController (e2e)', () => {
 
   describe('OpenAPI книг', () => {
     let document: OpenAPIObject;
+    const uuidV4Pattern: unknown = expect.stringContaining('-4[0-9a-fA-F]');
     const bookRef = { $ref: '#/components/schemas/BookDto' };
     const statsRef = { $ref: '#/components/schemas/BookStatsDto' };
     const errorRef = { $ref: '#/components/schemas/ApiErrorDto' };
@@ -729,7 +731,7 @@ describe('BooksController (e2e)', () => {
           name: 'authorId',
           in: 'query',
           required: false,
-          schema: { type: 'string', format: 'uuid' },
+          schema: { type: 'string', format: 'uuid', pattern: uuidV4Pattern },
         },
       ]);
     });
@@ -749,6 +751,7 @@ describe('BooksController (e2e)', () => {
           },
         });
         const schema = document.components?.schemas?.[dto];
+        expect(schema).toHaveProperty('additionalProperties', false);
         if (method === 'post') {
           expect(schema).toHaveProperty('required', ['title']);
         } else {
@@ -773,9 +776,18 @@ describe('BooksController (e2e)', () => {
             authorIds: {
               type: 'array',
               uniqueItems: true,
-              items: { type: 'string', format: 'uuid' },
+              items: {
+                type: 'string',
+                format: 'uuid',
+                pattern: uuidV4Pattern,
+              },
             },
-            coverId: { type: 'string', format: 'uuid', nullable: true },
+            coverId: {
+              type: 'string',
+              format: 'uuid',
+              nullable: true,
+              pattern: uuidV4Pattern,
+            },
           },
         });
         expect(schema).not.toHaveProperty('properties.title.nullable', true);

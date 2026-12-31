@@ -1,19 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { type EntityManager, In, QueryFailedError, Repository } from 'typeorm';
+import { type EntityManager, In, Repository } from 'typeorm';
+import { violatesForeignKey } from '../common/utils/foreign-key.util';
 import type { ListMoviesQueryDto } from './dto/query/list-movies-query.dto';
-import type { MovieStatsDto } from './dto/response/movie-stats.dto';
 import { Movie } from './entities/movie.entity';
-
-function violatesForeignKey(error: unknown, constraint: string): boolean {
-  return (
-    error instanceof QueryFailedError &&
-    'code' in error &&
-    error.code === '23503' &&
-    'constraint' in error &&
-    error.constraint === constraint
-  );
-}
+import type { MovieStats } from './movies.types';
 
 @Injectable()
 export class MoviesRepository {
@@ -50,7 +41,7 @@ export class MoviesRepository {
       .getMany();
   }
 
-  async getStats(): Promise<MovieStatsDto> {
+  async getStats(): Promise<MovieStats> {
     const start = "date_trunc('month', CURRENT_TIMESTAMP AT TIME ZONE 'UTC')";
     const stats = await this.movies
       .createQueryBuilder('movie')
@@ -62,9 +53,9 @@ export class MoviesRepository {
         )::int`,
         'thisMonth',
       )
-      .getRawOne<{ total: number; thisMonth: number }>();
+      .getRawOne<MovieStats>();
     if (!stats) throw new Error('Не получена статистика фильмов');
-    return { total: stats.total, thisMonth: stats.thisMonth };
+    return stats;
   }
 
   findForList(
@@ -102,6 +93,10 @@ export class MoviesRepository {
     });
   }
 
+  isDirectorConflict(error: unknown): boolean {
+    return violatesForeignKey(error, 'movie_directors_directorId_fkey');
+  }
+
   async save(
     movie: Movie,
     directorIds: readonly string[] | undefined,
@@ -116,7 +111,7 @@ export class MoviesRepository {
     try {
       await manager.save(Movie, movie);
     } catch (error: unknown) {
-      if (violatesForeignKey(error, 'movie_directors_directorId_fkey')) {
+      if (this.isDirectorConflict(error)) {
         return null;
       }
       throw error;
@@ -128,7 +123,8 @@ export class MoviesRepository {
     // Уже существующая связь может исчезнуть каскадно без новой вставки.
     if (
       directorIds !== undefined &&
-      saved.directors?.length !== directorIds.length
+      saved.directors &&
+      saved.directors.length !== directorIds.length
     ) {
       return null;
     }

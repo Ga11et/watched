@@ -1,9 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
-import { copyFile, mkdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import type { EntityManager } from 'typeorm';
+import { PublicImageStore } from '../common/public-image.store';
 import { isUuid } from '../common/utils/uuid.util';
 import type { UploadedFile } from '../files/files.types';
 import type { ListMoviesQueryDto } from './dto/query/list-movies-query.dto';
@@ -11,19 +8,13 @@ import type { MovieDto } from './dto/response/movie.dto';
 import type { MovieStatsDto } from './dto/response/movie-stats.dto';
 import type { Movie } from './entities/movie.entity';
 import { DirectorsNotFoundError, MovieInUseError } from './movies.errors';
-import { toMovieDto } from './movies.mapper';
+import { toMovieDto, toMovieStatsDto } from './movies.mapper';
 import { MoviesRepository } from './movies.repository';
-
-const extensions = new Map([
-  ['image/jpeg', '.jpg'],
-  ['image/png', '.png'],
-  ['image/gif', '.gif'],
-  ['image/webp', '.webp'],
-  ['image/avif', '.avif'],
-]);
 
 @Injectable()
 export class MoviesService {
+  private readonly images = new PublicImageStore('movies');
+
   constructor(private readonly movies: MoviesRepository) {}
 
   async findAll(query: ListMoviesQueryDto): Promise<MovieDto[]> {
@@ -31,8 +22,8 @@ export class MoviesService {
     return movies.map(toMovieDto);
   }
 
-  getStats(): Promise<MovieStatsDto> {
-    return this.movies.getStats();
+  async getStats(): Promise<MovieStatsDto> {
+    return toMovieStatsDto(await this.movies.getStats());
   }
 
   async findOne(id: string): Promise<MovieDto> {
@@ -59,6 +50,14 @@ export class MoviesService {
     return toMovieDto(saved);
   }
 
+  // Отложенный внешний ключ может сработать уже при COMMIT.
+  isMissingDirectorError(error: unknown): boolean {
+    return (
+      error instanceof DirectorsNotFoundError ||
+      this.movies.isDirectorConflict(error)
+    );
+  }
+
   async remove(id: string, manager: EntityManager): Promise<void> {
     if (!(await this.movies.remove(id, manager))) {
       throw new MovieInUseError(
@@ -67,12 +66,8 @@ export class MoviesService {
     }
   }
 
-  async savePoster({ path, contentType }: UploadedFile): Promise<string> {
-    const name = randomUUID() + (extensions.get(contentType) ?? '.bin');
-    const folder = join('uploads', 'movies');
-    await mkdir(folder, { recursive: true });
-    await copyFile(path, join(folder, name), constants.COPYFILE_EXCL);
-    return `/uploads/movies/${name}`;
+  savePoster(file: UploadedFile): Promise<string> {
+    return this.images.save(file);
   }
 
   async removeUnusedPoster(poster: string): Promise<void> {
@@ -81,11 +76,7 @@ export class MoviesService {
     }
   }
 
-  async removePoster(poster: string): Promise<void> {
-    const name = /^\/uploads\/movies\/([^/\\]+)$/.exec(poster)?.[1];
-    if (!name || name === '.' || name === '..') {
-      throw new Error('Недопустимый путь к постеру фильма');
-    }
-    await rm(join('uploads', 'movies', name), { force: true });
+  removePoster(poster: string): Promise<void> {
+    return this.images.remove(poster);
   }
 }

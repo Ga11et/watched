@@ -11,7 +11,8 @@ import { UserBook } from '../../src/user-lists/entities/user-book.entity';
 import { UserGame } from '../../src/user-lists/entities/user-game.entity';
 import { UserMovie } from '../../src/user-lists/entities/user-movie.entity';
 import { UserSeries } from '../../src/user-lists/entities/user-series.entity';
-import { User, UserRole } from '../../src/users/entities/user.entity';
+import { User } from '../../src/users/entities/user.entity';
+import { UserRole } from '../../src/users/users.constants';
 import {
   type Actor,
   type Actors,
@@ -681,6 +682,62 @@ describe('UserListsController (e2e)', () => {
       const response = await request(api.server).get('/api-json').expect(200);
       document = response.body as OpenAPIObject;
     });
+
+    it('включает авторов в книгу текущего владельца и опускает их в списке по ID', () => {
+      const schemas = document.components?.schemas;
+      expect(schemas?.UserBook).toHaveProperty(
+        'properties.book.$ref',
+        '#/components/schemas/CurrentUserListBookDto',
+      );
+      expect(schemas?.CurrentUserListBookDto).toHaveProperty(
+        'properties.authors.items.$ref',
+        '#/components/schemas/BookAuthorDto',
+      );
+      expect(schemas?.UserBookDto).toHaveProperty(
+        'properties.book.$ref',
+        '#/components/schemas/UserListBookDto',
+      );
+      expect(schemas?.UserListBookDto).not.toHaveProperty('properties.authors');
+    });
+
+    it.each([
+      {
+        method: 'get',
+        path: '/user-books',
+        status: 200,
+        schema: {
+          type: 'array',
+          items: { $ref: '#/components/schemas/UserBook' },
+        },
+      },
+      {
+        method: 'get',
+        path: '/user-books/{id}',
+        status: 200,
+        schema: { $ref: '#/components/schemas/UserBook' },
+      },
+      {
+        method: 'post',
+        path: '/user-books',
+        status: 201,
+        schema: { $ref: '#/components/schemas/UserBook' },
+      },
+      {
+        method: 'put',
+        path: '/user-books/{id}',
+        status: 200,
+        schema: { $ref: '#/components/schemas/UserBookEntryDto' },
+      },
+    ] as const)(
+      'описывает запись для $method $path',
+      ({ method, path, status, schema }) => {
+        expect(document.paths[path]?.[method]?.responses[status]).toMatchObject(
+          {
+            content: { 'application/json': { schema } },
+          },
+        );
+      },
+    );
 
     it.each([
       ['books', 'UserBookDto'],
