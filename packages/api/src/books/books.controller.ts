@@ -43,7 +43,6 @@ import {
   jsonOnlyGuard,
 } from './books.guards';
 import { BooksService } from './books.service';
-import type { CreateBookResult, UpdateBookResult } from './books.types';
 import { CreateBookDto } from './dto/body/create-book.dto';
 import { UpdateBookDto } from './dto/body/update-book.dto';
 import { BookIdParamsDto } from './dto/params/book-id-params.dto';
@@ -137,7 +136,21 @@ export class BooksController {
     @Body() dto: CreateBookDto,
   ): Promise<BookDto> {
     const result = await this.createBook.execute(request.user.id, dto);
-    return this.bookResponse(result);
+    if (result.status === 'success') return result.details;
+
+    switch (result.details.code) {
+      case 'authors_not_found':
+        throw new UnprocessableEntityException({
+          message: 'Произошла ошибка при сохранении книги',
+          violations: { authorIds: result.message },
+        });
+      case 'cover_unavailable':
+        throw new UnprocessableEntityException({
+          violations: { coverId: result.message },
+        });
+      case 'internal_error':
+        throw new InternalServerErrorException('Internal server error');
+    }
   }
 
   @Patch(':id')
@@ -170,7 +183,23 @@ export class BooksController {
       { ownerId: request.user.id, bookId: id },
       dto,
     );
-    return this.bookResponse(result);
+    if (result.status === 'success') return result.details;
+
+    switch (result.details.code) {
+      case 'book_not_found':
+        throw new NotFoundException(result.message);
+      case 'authors_not_found':
+        throw new UnprocessableEntityException({
+          message: 'Произошла ошибка при сохранении книги',
+          violations: { authorIds: result.message },
+        });
+      case 'cover_unavailable':
+        throw new UnprocessableEntityException({
+          violations: { coverId: result.message },
+        });
+      case 'internal_error':
+        throw new InternalServerErrorException('Internal server error');
+    }
   }
 
   @Delete(':id')
@@ -197,26 +226,6 @@ export class BooksController {
         throw new ConflictException(result.message);
       }
       throw new InternalServerErrorException('Internal server error');
-    }
-  }
-
-  private bookResponse(result: CreateBookResult | UpdateBookResult): BookDto {
-    if (result.status === 'success') return result.details;
-
-    switch (result.details.code) {
-      case 'book_not_found':
-        throw new NotFoundException(result.message);
-      case 'authors_not_found':
-        throw new UnprocessableEntityException({
-          message: 'Произошла ошибка при сохранении книги',
-          violations: { authorIds: result.message },
-        });
-      case 'cover_unavailable':
-        throw new UnprocessableEntityException({
-          violations: { coverId: result.message },
-        });
-      case 'internal_error':
-        throw new InternalServerErrorException('Internal server error');
     }
   }
 }
