@@ -7,8 +7,26 @@ export interface MovieStats {
   readonly thisMonth: number;
 }
 
-export interface UpdateMovieIds {
+export interface CreateMovieInput {
   readonly ownerId: string;
+  readonly title: string;
+  readonly genre?: string | null;
+  readonly releaseYear?: number | null;
+  readonly posterId?: string | null;
+  readonly directorIds?: readonly string[];
+}
+
+export interface UpdateMovieInput {
+  readonly ownerId: string;
+  readonly movieId: string;
+  readonly title?: string;
+  readonly genre?: string | null;
+  readonly releaseYear?: number | null;
+  readonly posterId?: string | null;
+  readonly directorIds?: readonly string[];
+}
+
+export interface DeleteMovieInput {
   readonly movieId: string;
 }
 

@@ -3,8 +3,7 @@ import { DataSource } from 'typeorm';
 import { FileAttachmentsService } from '../../files/file-attachments.service';
 import type { UploadedFile } from '../../files/files.types';
 import { AuthorsService } from '../authors.service';
-import type { CreateAuthorResult } from '../authors.types';
-import type { CreateAuthorDto } from '../dto/body/create-author.dto';
+import type { CreateAuthorInput, CreateAuthorResult } from '../authors.types';
 import { Author } from '../entities/author.entity';
 
 @Injectable()
@@ -15,21 +14,18 @@ export class CreateAuthorAction {
     private readonly files: FileAttachmentsService,
   ) {}
 
-  async execute(
-    ownerId: string,
-    dto: CreateAuthorDto,
-  ): Promise<CreateAuthorResult> {
+  async execute(input: CreateAuthorInput): Promise<CreateAuthorResult> {
     let upload: UploadedFile | null = null;
     let newPhoto: string | null = null;
     try {
       return await this.db.transaction(async (manager) => {
         const author = new Author();
-        author.fullName = dto.fullName;
-        author.comment = dto.comment ?? null;
+        author.fullName = input.fullName;
+        author.comment = input.comment ?? null;
 
-        if (dto.photoId != null) {
+        if (input.photoId != null) {
           upload = await this.files.take(
-            { ownerId, fileId: dto.photoId },
+            { ownerId: input.ownerId, fileId: input.photoId },
             manager,
           );
           if (!upload) {

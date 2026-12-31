@@ -1,7 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { DevelopersService } from '../developers.service';
-import type { DeleteDeveloperResult } from '../developers.types';
+import type {
+  DeleteDeveloperInput,
+  DeleteDeveloperResult,
+} from '../developers.types';
 
 @Injectable()
 export class DeleteDeveloperAction {
@@ -10,16 +13,21 @@ export class DeleteDeveloperAction {
     private readonly developers: DevelopersService,
   ) {}
 
-  async execute(id: string): Promise<DeleteDeveloperResult> {
+  async execute({
+    developerId,
+  }: DeleteDeveloperInput): Promise<DeleteDeveloperResult> {
     let photoToRemove: string | null = null;
     try {
       return await this.db.transaction(async (manager) => {
-        const developer = await this.developers.findByIdForUpdate(id, manager);
+        const developer = await this.developers.findByIdForUpdate(
+          developerId,
+          manager,
+        );
         if (!developer) {
           return {
             status: 'error',
             details: { code: 'developer_not_found' },
-            message: `Разработчик с ID ${id} не найден`,
+            message: `Разработчик с ID ${developerId} не найден`,
           };
         }
 

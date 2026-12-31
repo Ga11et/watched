@@ -2,9 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { FileAttachmentsService } from '../../files/file-attachments.service';
 import type { UploadedFile } from '../../files/files.types';
-import type { UpdateMovieDto } from '../dto/body/update-movie.dto';
 import { MoviesService } from '../movies.service';
-import type { UpdateMovieIds, UpdateMovieResult } from '../movies.types';
+import type { UpdateMovieInput, UpdateMovieResult } from '../movies.types';
 
 @Injectable()
 export class UpdateMovieAction {
@@ -14,15 +13,13 @@ export class UpdateMovieAction {
     private readonly files: FileAttachmentsService,
   ) {}
 
-  async execute(
-    { movieId, ownerId }: UpdateMovieIds,
-    dto: UpdateMovieDto,
-  ): Promise<UpdateMovieResult> {
+  async execute(input: UpdateMovieInput): Promise<UpdateMovieResult> {
     let upload: UploadedFile | null = null;
     let newPoster: string | null = null;
     let previousPoster: string | null = null;
     try {
       return await this.db.transaction(async (manager) => {
+        const { movieId } = input;
         const movie = await this.movies.findByIdForUpdate(movieId, manager);
         if (!movie) {
           return {
@@ -32,10 +29,10 @@ export class UpdateMovieAction {
           };
         }
 
-        if (dto.posterId !== undefined) {
-          if (dto.posterId !== null) {
+        if (input.posterId !== undefined) {
+          if (input.posterId !== null) {
             upload = await this.files.take(
-              { ownerId, fileId: dto.posterId },
+              { ownerId: input.ownerId, fileId: input.posterId },
               manager,
             );
             if (!upload) {
@@ -51,13 +48,14 @@ export class UpdateMovieAction {
           movie.poster = newPoster;
         }
 
-        if (dto.title !== undefined) movie.title = dto.title;
-        if (dto.genre !== undefined) movie.genre = dto.genre;
-        if (dto.releaseYear !== undefined) movie.releaseYear = dto.releaseYear;
+        if (input.title !== undefined) movie.title = input.title;
+        if (input.genre !== undefined) movie.genre = input.genre;
+        if (input.releaseYear !== undefined)
+          movie.releaseYear = input.releaseYear;
         movie.updatedAt = new Date(
           Math.max(Date.now(), movie.updatedAt.getTime() + 1),
         );
-        const saved = await this.movies.save(movie, dto.directorIds, manager);
+        const saved = await this.movies.save(movie, input.directorIds, manager);
         return { status: 'success', details: saved, message: 'Фильм обновлён' };
       });
     } catch (error: unknown) {

@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { BookInUseError } from '../books.errors';
 import { BooksService } from '../books.service';
-import type { DeleteBookResult } from '../books.types';
+import type { DeleteBookInput, DeleteBookResult } from '../books.types';
 
 @Injectable()
 export class DeleteBookAction {
@@ -11,16 +11,16 @@ export class DeleteBookAction {
     private readonly books: BooksService,
   ) {}
 
-  async execute(id: string): Promise<DeleteBookResult> {
+  async execute({ bookId }: DeleteBookInput): Promise<DeleteBookResult> {
     let coverToRemove: string | null = null;
     try {
       return await this.db.transaction(async (manager) => {
-        const removed = await this.books.remove(id, manager);
+        const removed = await this.books.remove(bookId, manager);
         if (!removed) {
           return {
             status: 'error',
             details: { code: 'book_not_found' },
-            message: `Книга с ID ${id} не найдена`,
+            message: `Книга с ID ${bookId} не найдена`,
           };
         }
         coverToRemove = removed.cover;

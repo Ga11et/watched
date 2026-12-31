@@ -131,7 +131,10 @@ export class DevelopersController {
     @Req() request: RequestWithUser,
     @Body() dto: CreateDeveloperDto,
   ): Promise<DeveloperDetailsDto> {
-    const result = await this.createDeveloper.execute(request.user.id, dto);
+    const result = await this.createDeveloper.execute({
+      ...dto,
+      ownerId: request.user.id,
+    });
     if (result.status === 'success') return result.details;
 
     switch (result.details.code) {
@@ -173,10 +176,11 @@ export class DevelopersController {
     @Param() { id }: DeveloperIdParamsDto,
     @Body() dto: UpdateDeveloperDto,
   ): Promise<DeveloperDetailsDto> {
-    const result = await this.updateDeveloper.execute(
-      { ownerId: request.user.id, developerId: id },
-      dto,
-    );
+    const result = await this.updateDeveloper.execute({
+      ...dto,
+      ownerId: request.user.id,
+      developerId: id,
+    });
     if (result.status === 'success') return result.details;
 
     switch (result.details.code) {
@@ -204,7 +208,7 @@ export class DevelopersController {
     description: 'Разработчик не найден',
   })
   async remove(@Param() { id }: DeveloperIdParamsDto): Promise<void> {
-    const result = await this.deleteDeveloper.execute(id);
+    const result = await this.deleteDeveloper.execute({ developerId: id });
     if (result.status === 'success') return;
 
     switch (result.details.code) {

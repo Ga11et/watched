@@ -130,7 +130,10 @@ export class BooksController {
     @Req() request: RequestWithUser,
     @Body() dto: CreateBookDto,
   ): Promise<BookDto> {
-    const result = await this.createBook.execute(request.user.id, dto);
+    const result = await this.createBook.execute({
+      ...dto,
+      ownerId: request.user.id,
+    });
     if (result.status === 'success') return result.details;
 
     switch (result.details.code) {
@@ -174,10 +177,11 @@ export class BooksController {
     @Param() { id }: BookIdParamsDto,
     @Body() dto: UpdateBookDto,
   ): Promise<BookDto> {
-    const result = await this.updateBook.execute(
-      { ownerId: request.user.id, bookId: id },
-      dto,
-    );
+    const result = await this.updateBook.execute({
+      ...dto,
+      ownerId: request.user.id,
+      bookId: id,
+    });
     if (result.status === 'success') return result.details;
 
     switch (result.details.code) {
@@ -212,7 +216,7 @@ export class BooksController {
   })
   @ApiNotFoundResponse({ type: ApiErrorDto, description: 'Книга не найдена' })
   async remove(@Param() { id }: BookIdParamsDto): Promise<void> {
-    const result = await this.deleteBook.execute(id);
+    const result = await this.deleteBook.execute({ bookId: id });
     if (result.status === 'success') return;
 
     switch (result.details.code) {

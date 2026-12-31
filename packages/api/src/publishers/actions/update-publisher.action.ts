@@ -4,10 +4,9 @@ import { FileAttachmentsService } from '../../files/file-attachments.service';
 import type { UploadedFile } from '../../files/files.types';
 import { PublishersService } from '../publishers.service';
 import type {
-  UpdatePublisherIds,
+  UpdatePublisherInput,
   UpdatePublisherResult,
 } from '../publishers.types';
-import type { UpdatePublisherDto } from '../dto/body/update-publisher.dto';
 
 @Injectable()
 export class UpdatePublisherAction {
@@ -17,15 +16,13 @@ export class UpdatePublisherAction {
     private readonly files: FileAttachmentsService,
   ) {}
 
-  async execute(
-    { publisherId, ownerId }: UpdatePublisherIds,
-    dto: UpdatePublisherDto,
-  ): Promise<UpdatePublisherResult> {
+  async execute(input: UpdatePublisherInput): Promise<UpdatePublisherResult> {
     let upload: UploadedFile | null = null;
     let newPhoto: string | null = null;
     let previousPhoto: string | null = null;
     try {
       return await this.db.transaction(async (manager) => {
+        const { publisherId } = input;
         const publisher = await this.publishers.findByIdForUpdate(
           publisherId,
           manager,
@@ -38,17 +35,17 @@ export class UpdatePublisherAction {
           };
         }
 
-        if (dto.fullName !== undefined) {
-          publisher.fullName = dto.fullName;
+        if (input.fullName !== undefined) {
+          publisher.fullName = input.fullName;
         }
-        if (dto.comment !== undefined) {
-          publisher.comment = dto.comment;
+        if (input.comment !== undefined) {
+          publisher.comment = input.comment;
         }
 
-        if (dto.photoId !== undefined) {
-          if (dto.photoId !== null) {
+        if (input.photoId !== undefined) {
+          if (input.photoId !== null) {
             upload = await this.files.take(
-              { ownerId, fileId: dto.photoId },
+              { ownerId: input.ownerId, fileId: input.photoId },
               manager,
             );
             if (!upload) {

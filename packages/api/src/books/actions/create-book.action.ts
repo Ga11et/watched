@@ -3,8 +3,7 @@ import { DataSource } from 'typeorm';
 import { FileAttachmentsService } from '../../files/file-attachments.service';
 import type { UploadedFile } from '../../files/files.types';
 import { BooksService } from '../books.service';
-import type { CreateBookResult } from '../books.types';
-import type { CreateBookDto } from '../dto/body/create-book.dto';
+import type { CreateBookInput, CreateBookResult } from '../books.types';
 import { Book } from '../entities/book.entity';
 
 @Injectable()
@@ -15,17 +14,14 @@ export class CreateBookAction {
     private readonly files: FileAttachmentsService,
   ) {}
 
-  async execute(
-    ownerId: string,
-    dto: CreateBookDto,
-  ): Promise<CreateBookResult> {
+  async execute(input: CreateBookInput): Promise<CreateBookResult> {
     let upload: UploadedFile | null = null;
     let newCover: string | null = null;
     try {
       return await this.db.transaction(async (manager) => {
-        if (dto.coverId != null) {
+        if (input.coverId != null) {
           upload = await this.files.take(
-            { ownerId, fileId: dto.coverId },
+            { ownerId: input.ownerId, fileId: input.coverId },
             manager,
           );
           if (!upload) {
@@ -38,12 +34,12 @@ export class CreateBookAction {
           newCover = await this.books.saveCover(upload);
         }
         const book = new Book();
-        book.title = dto.title;
-        book.genre = dto.genre ?? null;
-        book.pageCount = dto.pageCount ?? null;
-        book.publishYear = dto.publishYear ?? null;
+        book.title = input.title;
+        book.genre = input.genre ?? null;
+        book.pageCount = input.pageCount ?? null;
+        book.publishYear = input.publishYear ?? null;
         book.cover = newCover;
-        const saved = await this.books.save(book, dto.authorIds, manager);
+        const saved = await this.books.save(book, input.authorIds, manager);
         return { status: 'success', details: saved, message: 'Книга создана' };
       });
     } catch (error: unknown) {

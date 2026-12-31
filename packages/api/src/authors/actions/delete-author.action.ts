@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { AuthorsService } from '../authors.service';
-import type { DeleteAuthorResult } from '../authors.types';
+import type { DeleteAuthorInput, DeleteAuthorResult } from '../authors.types';
 
 @Injectable()
 export class DeleteAuthorAction {
@@ -10,16 +10,16 @@ export class DeleteAuthorAction {
     private readonly authors: AuthorsService,
   ) {}
 
-  async execute(id: string): Promise<DeleteAuthorResult> {
+  async execute({ authorId }: DeleteAuthorInput): Promise<DeleteAuthorResult> {
     let photoToRemove: string | null = null;
     try {
       return await this.db.transaction(async (manager) => {
-        const author = await this.authors.findByIdForUpdate(id, manager);
+        const author = await this.authors.findByIdForUpdate(authorId, manager);
         if (!author) {
           return {
             status: 'error',
             details: { code: 'author_not_found' },
-            message: `Автор с ID ${id} не найден`,
+            message: `Автор с ID ${authorId} не найден`,
           };
         }
 

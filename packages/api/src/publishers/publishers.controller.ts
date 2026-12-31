@@ -128,7 +128,10 @@ export class PublishersController {
     @Req() request: RequestWithUser,
     @Body() dto: CreatePublisherDto,
   ): Promise<PublisherDetailsDto> {
-    const result = await this.createPublisher.execute(request.user.id, dto);
+    const result = await this.createPublisher.execute({
+      ...dto,
+      ownerId: request.user.id,
+    });
     if (result.status === 'success') return result.details;
 
     switch (result.details.code) {
@@ -167,10 +170,11 @@ export class PublishersController {
     @Param() { id }: PublisherIdParamsDto,
     @Body() dto: UpdatePublisherDto,
   ): Promise<PublisherDetailsDto> {
-    const result = await this.updatePublisher.execute(
-      { ownerId: request.user.id, publisherId: id },
-      dto,
-    );
+    const result = await this.updatePublisher.execute({
+      ...dto,
+      ownerId: request.user.id,
+      publisherId: id,
+    });
     if (result.status === 'success') return result.details;
 
     switch (result.details.code) {
@@ -195,7 +199,7 @@ export class PublishersController {
   @ApiNoContentResponse({ description: 'Издатель удалён' })
   @ApiNotFoundResponse({ type: ApiErrorDto, description: 'Издатель не найден' })
   async remove(@Param() { id }: PublisherIdParamsDto): Promise<void> {
-    const result = await this.deletePublisher.execute(id);
+    const result = await this.deletePublisher.execute({ publisherId: id });
     if (result.status === 'success') return;
 
     switch (result.details.code) {

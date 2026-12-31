@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { MovieInUseError } from '../movies.errors';
 import { MoviesService } from '../movies.service';
-import type { DeleteMovieResult } from '../movies.types';
+import type { DeleteMovieInput, DeleteMovieResult } from '../movies.types';
 
 @Injectable()
 export class DeleteMovieAction {
@@ -11,16 +11,16 @@ export class DeleteMovieAction {
     private readonly movies: MoviesService,
   ) {}
 
-  async execute(id: string): Promise<DeleteMovieResult> {
+  async execute({ movieId }: DeleteMovieInput): Promise<DeleteMovieResult> {
     let posterToRemove: string | null = null;
     try {
       return await this.db.transaction(async (manager) => {
-        const movie = await this.movies.findByIdForUpdate(id, manager);
+        const movie = await this.movies.findByIdForUpdate(movieId, manager);
         if (!movie) {
           return {
             status: 'error',
             details: { code: 'movie_not_found' },
-            message: `Фильм с ID ${id} не найден`,
+            message: `Фильм с ID ${movieId} не найден`,
           };
         }
         await this.movies.remove(movie.id, manager);

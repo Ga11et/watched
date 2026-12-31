@@ -3,8 +3,10 @@ import { DataSource } from 'typeorm';
 import { FileAttachmentsService } from '../../files/file-attachments.service';
 import type { UploadedFile } from '../../files/files.types';
 import { PublishersService } from '../publishers.service';
-import type { CreatePublisherResult } from '../publishers.types';
-import type { CreatePublisherDto } from '../dto/body/create-publisher.dto';
+import type {
+  CreatePublisherInput,
+  CreatePublisherResult,
+} from '../publishers.types';
 import { Publisher } from '../entities/publisher.entity';
 
 @Injectable()
@@ -15,21 +17,18 @@ export class CreatePublisherAction {
     private readonly files: FileAttachmentsService,
   ) {}
 
-  async execute(
-    ownerId: string,
-    dto: CreatePublisherDto,
-  ): Promise<CreatePublisherResult> {
+  async execute(input: CreatePublisherInput): Promise<CreatePublisherResult> {
     let upload: UploadedFile | null = null;
     let newPhoto: string | null = null;
     try {
       return await this.db.transaction(async (manager) => {
         const publisher = new Publisher();
-        publisher.fullName = dto.fullName;
-        publisher.comment = dto.comment ?? null;
+        publisher.fullName = input.fullName;
+        publisher.comment = input.comment ?? null;
 
-        if (dto.photoId != null) {
+        if (input.photoId != null) {
           upload = await this.files.take(
-            { ownerId, fileId: dto.photoId },
+            { ownerId: input.ownerId, fileId: input.photoId },
             manager,
           );
           if (!upload) {

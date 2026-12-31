@@ -127,7 +127,10 @@ export class DirectorsController {
     @Req() request: RequestWithUser,
     @Body() dto: CreateDirectorDto,
   ): Promise<DirectorDto> {
-    const result = await this.createDirector.execute(request.user.id, dto);
+    const result = await this.createDirector.execute({
+      ...dto,
+      ownerId: request.user.id,
+    });
     if (result.status === 'success') return result.details;
 
     switch (result.details.code) {
@@ -166,10 +169,11 @@ export class DirectorsController {
     @Param() { id }: DirectorIdParamsDto,
     @Body() dto: UpdateDirectorDto,
   ): Promise<DirectorDto> {
-    const result = await this.updateDirector.execute(
-      { ownerId: request.user.id, directorId: id },
-      dto,
-    );
+    const result = await this.updateDirector.execute({
+      ...dto,
+      ownerId: request.user.id,
+      directorId: id,
+    });
     if (result.status === 'success') return result.details;
 
     switch (result.details.code) {
@@ -194,7 +198,7 @@ export class DirectorsController {
   @ApiNoContentResponse({ description: 'Режиссёр удалён' })
   @ApiNotFoundResponse({ type: ApiErrorDto, description: 'Режиссёр не найден' })
   async remove(@Param() { id }: DirectorIdParamsDto): Promise<void> {
-    const result = await this.deleteDirector.execute(id);
+    const result = await this.deleteDirector.execute({ directorId: id });
     if (result.status === 'success') return;
 
     switch (result.details.code) {

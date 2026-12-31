@@ -1,7 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { DirectorsService } from '../directors.service';
-import type { DeleteDirectorResult } from '../directors.types';
+import type {
+  DeleteDirectorInput,
+  DeleteDirectorResult,
+} from '../directors.types';
 
 @Injectable()
 export class DeleteDirectorAction {
@@ -10,16 +13,21 @@ export class DeleteDirectorAction {
     private readonly directors: DirectorsService,
   ) {}
 
-  async execute(id: string): Promise<DeleteDirectorResult> {
+  async execute({
+    directorId,
+  }: DeleteDirectorInput): Promise<DeleteDirectorResult> {
     let photoToRemove: string | null = null;
     try {
       return await this.db.transaction(async (manager) => {
-        const director = await this.directors.findByIdForUpdate(id, manager);
+        const director = await this.directors.findByIdForUpdate(
+          directorId,
+          manager,
+        );
         if (!director) {
           return {
             status: 'error',
             details: { code: 'director_not_found' },
-            message: `Режиссёр с ID ${id} не найден`,
+            message: `Режиссёр с ID ${directorId} не найден`,
           };
         }
 
