@@ -141,7 +141,7 @@ const visibleByStatus = {
 - При сборке объекта опускайте непереданные поля. В JavaScript [ключ со значением
   `undefined` отличается от отсутствующего](https://www.typescriptlang.org/tsconfig/exactOptionalPropertyTypes.html).
   В частности, при объединении объектов он может затереть существующее значение.
-- Формируйте ответ явным перечислением полей, как в `UsersService.toUserDto`.
+- Явно перечисляйте поля ответа [в маппере ресурса](api-architecture.md#преобразование-данных-в-dto-ответа).
   [Структурная типизация](https://www.typescriptlang.org/docs/handbook/type-compatibility.html)
   позволяет передать объект с дополнительными полями. Аннотация результата, `Pick`
   и `satisfies` не удаляют их из JSON. В DTO ответа описывайте данные в JSON,

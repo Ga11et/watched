@@ -1,205 +1,231 @@
 import {
-  Controller,
-  Get,
-  Post,
   Body,
-  Param,
-  Put,
+  ConflictException,
+  Controller,
   Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  InternalServerErrorException,
+  NotFoundException,
+  Param,
+  Patch,
+  Post,
   Query,
-  UseInterceptors,
-  UploadedFile,
+  Req,
+  UnprocessableEntityException,
+  UseGuards,
 } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
 import {
-  ApiTags,
+  ApiBadRequestResponse,
+  ApiBearerAuth,
+  ApiConflictResponse,
+  ApiCreatedResponse,
+  ApiForbiddenResponse,
+  ApiInternalServerErrorResponse,
+  ApiNoContentResponse,
+  ApiNotFoundResponse,
+  ApiOkResponse,
   ApiOperation,
-  ApiResponse,
-  ApiParam,
-  ApiBody,
-  ApiConsumes,
-  ApiQuery,
+  ApiTags,
+  ApiUnauthorizedResponse,
+  ApiUnprocessableEntityResponse,
+  ApiUnsupportedMediaTypeResponse,
 } from '@nestjs/swagger';
+import type { RequestWithUser } from '../auth/auth.types';
+import { ApiErrorDto } from '../common/dto/response/api-error.dto';
+import { CreateBookAction } from './actions/create-book.action';
+import { DeleteBookAction } from './actions/delete-book.action';
+import { UpdateBookAction } from './actions/update-book.action';
+import {
+  adminOnlyGuard,
+  catalogReaderGuard,
+  jsonOnlyGuard,
+} from './books.guards';
 import { BooksService } from './books.service';
-import { Book } from './entities/book.entity';
-import { CreateBookDto } from './dto/create-book.dto';
-import { UpdateBookDto } from './dto/update-book.dto';
+import { CreateBookDto } from './dto/body/create-book.dto';
+import { UpdateBookDto } from './dto/body/update-book.dto';
+import { BookIdParamsDto } from './dto/params/book-id-params.dto';
+import { ListBooksQueryDto } from './dto/query/list-books-query.dto';
+import { BookDto } from './dto/response/book.dto';
+import { BookStatsDto } from './dto/response/book-stats.dto';
 
 @ApiTags('books')
+@ApiBearerAuth()
+@ApiUnauthorizedResponse({
+  type: ApiErrorDto,
+  description: 'Требуется активная сессия',
+})
+@ApiForbiddenResponse({
+  type: ApiErrorDto,
+  description: 'Роль не позволяет выполнить операцию',
+})
+@ApiInternalServerErrorResponse({
+  type: ApiErrorDto,
+  description: 'Ошибка сервера',
+})
 @Controller('books')
 export class BooksController {
-  constructor(private readonly booksService: BooksService) {}
+  constructor(
+    private readonly booksService: BooksService,
+    private readonly createBook: CreateBookAction,
+    private readonly updateBook: UpdateBookAction,
+    private readonly deleteBook: DeleteBookAction,
+  ) {}
 
-  @Post()
-  @UseInterceptors(FileInterceptor('cover'))
-  @ApiConsumes('multipart/form-data')
+  @Get()
+  @UseGuards(catalogReaderGuard)
   @ApiOperation({
-    summary: 'Создать новую книгу',
-    description: 'Создает книгу в справочнике с возможностью загрузки обложки',
+    summary: 'Получить список книг или найти по названию',
+    description: 'Доступно GUEST, USER и ADMIN.',
   })
-  @ApiResponse({
-    status: 201,
-    description: 'Книга создана',
-    type: Book,
+  @ApiOkResponse({ type: [BookDto] })
+  @ApiUnprocessableEntityResponse({
+    type: ApiErrorDto,
+    description: 'Недопустимые параметры запроса',
   })
-  @ApiBody({ type: CreateBookDto })
-  create(
-    @Body() createBookDto: CreateBookDto,
-    @UploadedFile() cover?: Express.Multer.File,
-  ): Promise<Book> {
-    return this.booksService.create(createBookDto, cover);
+  findAll(@Query() query: ListBooksQueryDto): Promise<BookDto[]> {
+    return this.booksService.findAll(query);
   }
 
   @Get('stats')
+  @UseGuards(catalogReaderGuard)
   @ApiOperation({
     summary: 'Получить статистику книг',
-    description: 'Возвращает общую статистику по книгам',
+    description: 'Доступно GUEST, USER и ADMIN.',
   })
-  @ApiResponse({
-    status: 200,
-    description: 'Статистика книг',
-    schema: {
-      type: 'object',
-      properties: {
-        total: { type: 'number', description: 'Общее количество книг' },
-        thisMonth: { type: 'number', description: 'Книг за текущий месяц' },
-        avgRating: { type: 'number', description: 'Средний рейтинг' },
-      },
-    },
-  })
-  getStats(): Promise<{
-    total: number;
-    thisMonth: number;
-  }> {
+  @ApiOkResponse({ type: BookStatsDto })
+  getStats(): Promise<BookStatsDto> {
     return this.booksService.getStats();
   }
 
-  @Get()
-  @ApiOperation({
-    summary: 'Получить список всех книг',
-    description:
-      'Возвращает все книги из справочника с возможностью фильтрации и сортировки',
-  })
-  @ApiResponse({
-    status: 200,
-    description: 'Список книг',
-    type: [Book],
-  })
-  @ApiQuery({
-    name: 'sortBy',
-    description: 'Поле сортировки',
-    required: false,
-    enum: ['title', 'genre', 'publishYear', 'createdAt', 'authors.fullName'],
-  })
-  @ApiQuery({
-    name: 'sortOrder',
-    description: 'Порядок сортировки',
-    required: false,
-    enum: ['ASC', 'DESC'],
-  })
-  @ApiQuery({
-    name: 'authorId',
-    description: 'Фильтр по ID автора',
-    required: false,
-  })
-  @ApiQuery({
-    name: 'limit',
-    description: 'Ограничение количества результатов',
-    required: false,
-    type: Number,
-  })
-  @ApiQuery({
-    name: 'search',
-    description: 'Поиск по названию книги',
-    required: false,
-    type: String,
-  })
-  findAll(
-    @Query('sortBy') sortBy?: string,
-    @Query('sortOrder') sortOrder?: 'ASC' | 'DESC',
-    @Query('authorId') authorId?: string,
-    @Query('limit') limit?: string,
-    @Query('search') search?: string,
-  ): Promise<Book[]> {
-    return this.booksService.findAll(
-      sortBy,
-      sortOrder,
-      authorId,
-      limit,
-      search,
-    );
-  }
-
   @Get(':id')
+  @UseGuards(catalogReaderGuard)
   @ApiOperation({
     summary: 'Получить книгу по ID',
-    description: 'Возвращает конкретную книгу из справочника',
+    description: 'Доступно GUEST, USER и ADMIN.',
   })
-  @ApiParam({
-    name: 'id',
-    description: 'ID книги',
-    example: '550e8400-e29b-41d4-a716-446655440001',
-  })
-  @ApiResponse({
-    status: 200,
-    description: 'Информация о книге',
-    type: Book,
-  })
-  @ApiResponse({
-    status: 404,
-    description: 'Книга не найдена',
-  })
-  async findOne(@Param('id') id: string): Promise<Book> {
+  @ApiOkResponse({ type: BookDto })
+  @ApiNotFoundResponse({ type: ApiErrorDto, description: 'Книга не найдена' })
+  findOne(@Param() { id }: BookIdParamsDto): Promise<BookDto> {
     return this.booksService.findOne(id);
   }
 
-  @Put(':id')
-  @UseInterceptors(FileInterceptor('cover'))
-  @ApiConsumes('multipart/form-data')
+  @Post()
+  @UseGuards(adminOnlyGuard, jsonOnlyGuard)
+  @ApiOperation({
+    summary: 'Создать книгу',
+    description:
+      'Только ADMIN. Для обложки передайте одноразовый ID собственной загрузки из POST /files. Все авторы должны существовать.',
+  })
+  @ApiCreatedResponse({ type: BookDto })
+  @ApiBadRequestResponse({
+    type: ApiErrorDto,
+    description: 'Некорректное тело запроса',
+  })
+  @ApiUnsupportedMediaTypeResponse({
+    type: ApiErrorDto,
+    description: 'Ожидается application/json',
+  })
+  @ApiUnprocessableEntityResponse({
+    type: ApiErrorDto,
+    description: 'Недопустимые поля книги, включая authorIds и coverId',
+  })
+  async create(
+    @Req() request: RequestWithUser,
+    @Body() dto: CreateBookDto,
+  ): Promise<BookDto> {
+    const result = await this.createBook.execute(request.user.id, dto);
+    if (result.status === 'success') return result.details;
+
+    switch (result.details.code) {
+      case 'authors_not_found':
+        throw new UnprocessableEntityException({
+          message: 'Произошла ошибка при сохранении книги',
+          violations: { authorIds: result.message },
+        });
+      case 'cover_unavailable':
+        throw new UnprocessableEntityException({
+          violations: { coverId: result.message },
+        });
+      case 'internal_error':
+        throw new InternalServerErrorException('Internal server error');
+    }
+  }
+
+  @Patch(':id')
+  @UseGuards(adminOnlyGuard, jsonOnlyGuard)
   @ApiOperation({
     summary: 'Обновить книгу',
-    description: 'Обновляет книгу в справочнике с возможностью замены обложки',
+    description:
+      'Только ADMIN. Пропущенные поля сохраняются. Значение null очищает genre, pageCount, publishYear или coverId. Для замены обложки передайте одноразовый ID собственной загрузки из POST /files. authorIds заменяет всех авторов, [] снимает все связи. Каждый успешный PATCH обновляет updatedAt, включая {}.',
   })
-  @ApiParam({
-    name: 'id',
-    description: 'ID книги',
+  @ApiOkResponse({ type: BookDto })
+  @ApiBadRequestResponse({
+    type: ApiErrorDto,
+    description: 'Некорректное тело запроса',
   })
-  @ApiResponse({
-    status: 200,
-    description: 'Книга обновлена',
-    type: Book,
+  @ApiNotFoundResponse({ type: ApiErrorDto, description: 'Книга не найдена' })
+  @ApiUnsupportedMediaTypeResponse({
+    type: ApiErrorDto,
+    description: 'Ожидается application/json',
   })
-  @ApiResponse({
-    status: 404,
-    description: 'Книга не найдена',
+  @ApiUnprocessableEntityResponse({
+    type: ApiErrorDto,
+    description: 'Недопустимые поля книги, включая authorIds и coverId',
   })
-  @ApiBody({ type: UpdateBookDto })
-  update(
-    @Param('id') id: string,
-    @Body() updateBookDto: UpdateBookDto,
-    @UploadedFile() cover?: Express.Multer.File,
-  ): Promise<Book> {
-    return this.booksService.update(id, updateBookDto, cover);
+  async update(
+    @Req() request: RequestWithUser,
+    @Param() { id }: BookIdParamsDto,
+    @Body() dto: UpdateBookDto,
+  ): Promise<BookDto> {
+    const result = await this.updateBook.execute(
+      { ownerId: request.user.id, bookId: id },
+      dto,
+    );
+    if (result.status === 'success') return result.details;
+
+    switch (result.details.code) {
+      case 'book_not_found':
+        throw new NotFoundException(result.message);
+      case 'authors_not_found':
+        throw new UnprocessableEntityException({
+          message: 'Произошла ошибка при сохранении книги',
+          violations: { authorIds: result.message },
+        });
+      case 'cover_unavailable':
+        throw new UnprocessableEntityException({
+          violations: { coverId: result.message },
+        });
+      case 'internal_error':
+        throw new InternalServerErrorException('Internal server error');
+    }
   }
 
   @Delete(':id')
+  @UseGuards(adminOnlyGuard)
+  @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
     summary: 'Удалить книгу',
-    description: 'Удаляет книгу из справочника',
+    description:
+      'Только ADMIN. Авторы сохраняются. Любая запись в личном списке, включая список неактивного владельца, блокирует удаление книги и обложки.',
   })
-  @ApiParam({
-    name: 'id',
-    description: 'ID книги',
+  @ApiNoContentResponse({ description: 'Книга удалена' })
+  @ApiConflictResponse({
+    type: ApiErrorDto,
+    description: 'Книга используется в пользовательских списках',
   })
-  @ApiResponse({
-    status: 200,
-    description: 'Книга удалена',
-  })
-  @ApiResponse({
-    status: 404,
-    description: 'Книга не найдена',
-  })
-  async remove(@Param('id') id: string): Promise<void> {
-    return this.booksService.remove(id);
+  @ApiNotFoundResponse({ type: ApiErrorDto, description: 'Книга не найдена' })
+  async remove(@Param() { id }: BookIdParamsDto): Promise<void> {
+    const result = await this.deleteBook.execute(id);
+    if (result.status === 'error') {
+      if (result.details.code === 'book_not_found') {
+        throw new NotFoundException(result.message);
+      }
+      if (result.details.code === 'book_in_use') {
+        throw new ConflictException(result.message);
+      }
+      throw new InternalServerErrorException('Internal server error');
+    }
   }
 }

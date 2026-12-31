@@ -20,9 +20,12 @@ export class UserBook {
   @Column({ type: 'uuid' })
   bookId: string;
 
-  @ManyToOne(() => Book, { nullable: false, onDelete: 'CASCADE' })
-  @JoinColumn({ name: 'bookId' })
-  book: Book;
+  @ManyToOne(() => Book, { nullable: false, onDelete: 'RESTRICT' })
+  @JoinColumn({
+    name: 'bookId',
+    foreignKeyConstraintName: 'FK_user_books_book',
+  })
+  book?: Book;
 
   @Column({ type: 'int', nullable: true })
   rating: number | null;
