@@ -47,20 +47,6 @@ export class AuthorsRepository {
     });
   }
 
-  async findIdsForUpdate(
-    ids: readonly string[],
-    manager: EntityManager,
-  ): Promise<string[]> {
-    const authors = await manager
-      .createQueryBuilder(Author, 'author')
-      .select('author.id', 'id')
-      .where('author.id = ANY(:ids)', { ids })
-      .orderBy('author.id', 'ASC')
-      .setLock('for_key_share')
-      .getRawMany<Pick<Author, 'id'>>();
-    return authors.map(({ id }) => id);
-  }
-
   save(author: Author, manager: EntityManager): Promise<Author> {
     return manager.save(Author, author);
   }

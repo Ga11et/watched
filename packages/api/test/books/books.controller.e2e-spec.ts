@@ -287,6 +287,11 @@ describe('BooksController (e2e)', () => {
   }));
 
   const unavailable = validation('coverId', 'Обложка недоступна');
+  const unavailableAuthors = {
+    status: 422,
+    message: 'Произошла ошибка при сохранении книги',
+    violations: { authorIds: 'Один или несколько авторов не найдены' },
+  };
   const internalError = {
     status: 500,
     message: 'Internal server error',
@@ -386,11 +391,7 @@ describe('BooksController (e2e)', () => {
     {
       reason: 'отсутствующего автора среди существующих',
       fields: { authorIds: [frank.id, MISSING_ID] },
-      error: {
-        status: 422,
-        message: 'Произошла ошибка при сохранении книги',
-        violations: { authorIds: `Авторы не найдены: ${MISSING_ID}` },
-      },
+      error: unavailableAuthors,
     },
   ];
   const invalidUpdates = invalidFields.map((row) => ({
@@ -1373,20 +1374,38 @@ describe('BooksController (e2e)', () => {
         .expect(200, PNG_IMAGE);
     });
 
-    it('позволяет исправить список авторов и повторить запрос с той же загрузкой', async () => {
-      const { id } = await uploadCover();
-      await create({ coverId: id, authorIds: [brian.id, MISSING_ID] }).expect(
-        422,
-      );
-      await findCreated().expect(200, []);
-      const retried = await create({
-        coverId: id,
-        authorIds: [brian.id],
-      }).expect(201);
-      await request(api.server)
-        .get(publicCover(retried.body))
-        .expect(200, PNG_IMAGE);
-    });
+    it.each(['INSERT', 'COMMIT'])(
+      'при отказе на %s из-за неверного автора позволяет повторить запрос с той же загрузкой',
+      async (stage) => {
+        const { id } = await uploadCover();
+        const before = await publishedCovers();
+        if (stage === 'COMMIT') {
+          await api.db.query(`ALTER TABLE "book_authors" ALTER CONSTRAINT
+            "book_authors_authorId_fkey" DEFERRABLE INITIALLY DEFERRED`);
+        }
+        try {
+          await create({
+            coverId: id,
+            authorIds: [brian.id, MISSING_ID],
+          }).expect(422, unavailableAuthors);
+        } finally {
+          if (stage === 'COMMIT') {
+            await api.db.query(`ALTER TABLE "book_authors" ALTER CONSTRAINT
+              "book_authors_authorId_fkey" NOT DEFERRABLE`);
+          }
+        }
+        expect(await publishedCovers()).toEqual(before);
+        await findCreated().expect(200, []);
+        const retried = await create({
+          coverId: id,
+          authorIds: [brian.id],
+        }).expect(201);
+        expect(retried.body).toHaveProperty('authors', [brian]);
+        await request(api.server)
+          .get(publicCover(retried.body))
+          .expect(200, PNG_IMAGE);
+      },
+    );
 
     it('при ошибке COMMIT удаляет новую копию и сохраняет загрузку для повтора', async () => {
       const upload = await uploadCover();
@@ -1562,13 +1581,15 @@ describe('BooksController (e2e)', () => {
         const saved = await editBook(id)
           .send({ coverId: initial.id })
           .expect(200);
+        const before = await publishedCovers();
         await editBook(id)
           .send({
             title: 'Подмена',
             authorIds: [kevin.id, MISSING_ID],
             coverId: next.id,
           })
-          .expect(422);
+          .expect(422, unavailableAuthors);
+        expect(await publishedCovers()).toEqual(before);
         await readBook(id).expect(200, saved.body);
         await request(api.server)
           .get(publicCover(saved.body))

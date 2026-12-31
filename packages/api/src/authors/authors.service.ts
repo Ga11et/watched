@@ -63,15 +63,6 @@ export class AuthorsService {
     return this.toAuthorDto(await this.authors.save(author, manager));
   }
 
-  async findMissingIdsForUpdate(
-    ids: readonly string[],
-    manager: EntityManager,
-  ): Promise<string[]> {
-    if (!ids.length) return [];
-    const found = new Set(await this.authors.findIdsForUpdate(ids, manager));
-    return ids.filter((id) => !found.has(id.toLowerCase()));
-  }
-
   remove(id: string, manager: EntityManager): Promise<void> {
     return this.authors.remove(id, manager);
   }

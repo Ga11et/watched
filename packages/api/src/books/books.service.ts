@@ -6,8 +6,8 @@ import { join } from 'node:path';
 import type { EntityManager } from 'typeorm';
 import { isUuid } from '../common/utils/uuid.util';
 import type { UploadedFile } from '../files/files.types';
-import { BookInUseError, BookNotFoundError } from './books.errors';
 import { BooksRepository } from './books.repository';
+import type { BookWriteConflict } from './books.types';
 import type { ListBooksQueryDto } from './dto/query/list-books-query.dto';
 import type { BookDto } from './dto/response/book.dto';
 import type { BookStatsDto } from './dto/response/book-stats.dto';
@@ -63,12 +63,12 @@ export class BooksService {
     return this.toBookDto(book);
   }
 
-  async findByIdForUpdate(id: string, manager: EntityManager): Promise<Book> {
-    const book = isUuid(id)
-      ? await this.books.findByIdForUpdate(id, manager)
-      : null;
-    if (!book) throw new BookNotFoundError(id);
-    return book;
+  async findByIdForUpdate(
+    id: string,
+    manager: EntityManager,
+  ): Promise<Book | null> {
+    if (!isUuid(id)) return null;
+    return this.books.findByIdForUpdate(id, manager);
   }
 
   async save(
@@ -82,12 +82,13 @@ export class BooksService {
   async remove(
     id: string,
     manager: EntityManager,
-  ): Promise<Pick<Book, 'cover'>> {
-    if (!isUuid(id)) throw new BookNotFoundError(id);
-    const removal = await this.books.remove(id, manager);
-    if (removal.kind === 'missing') throw new BookNotFoundError(id);
-    if (removal.kind === 'in_use') throw new BookInUseError();
-    return { cover: removal.cover };
+  ): Promise<Pick<Book, 'cover'> | null> {
+    if (!isUuid(id)) return null;
+    return this.books.remove(id, manager);
+  }
+
+  getWriteConflict(error: unknown): BookWriteConflict | null {
+    return this.books.getWriteConflict(error);
   }
 
   async saveCover({ path, contentType }: UploadedFile): Promise<string> {

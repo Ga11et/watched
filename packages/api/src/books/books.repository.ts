@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { type EntityManager, QueryFailedError, Repository } from 'typeorm';
-import type { BookRemoval } from './books.types';
+import type { BookWriteConflict } from './books.types';
 import type { ListBooksQueryDto } from './dto/query/list-books-query.dto';
 import type { BookStatsDto } from './dto/response/book-stats.dto';
 import { Book } from './entities/book.entity';
@@ -104,38 +104,57 @@ export class BooksRepository {
     authorIds: readonly string[] | undefined,
     manager: EntityManager,
   ): Promise<Book> {
-    const saved = await manager.save(Book, {
-      ...book,
-      ...(authorIds !== undefined && {
-        authors: authorIds.map((id) => ({ id: id.toLowerCase() })),
-      }),
-    });
+    const isNew = !book.id;
+    const saved = await manager.save(Book, book);
+    if (authorIds !== undefined) {
+      // Повторно проверяем внешним ключом и тех авторов, которые уже были у книги.
+      if (!isNew) {
+        await manager.query('DELETE FROM "book_authors" WHERE "bookId" = $1', [
+          saved.id,
+        ]);
+      }
+      if (authorIds.length) {
+        await manager
+          .createQueryBuilder()
+          .relation(Book, 'authors')
+          .of(saved.id)
+          .add(authorIds);
+      }
+    }
     const result = await this.findById(saved.id, manager);
     if (!result) throw new Error('Сохранённая книга не найдена');
     return result;
   }
 
-  async remove(id: string, manager: EntityManager): Promise<BookRemoval> {
-    try {
-      // Блокировку, проверку внешних ключей и получение текущей обложки выполняет один DELETE.
-      const [rows] = await manager.query<[Pick<Book, 'cover'>[], number]>(
-        'DELETE FROM "book" WHERE "id" = $1 RETURNING "cover"',
-        [id],
-      );
-      const book = rows[0];
-      if (!book) return { kind: 'missing' };
-      return { kind: 'deleted', cover: book.cover };
-    } catch (error: unknown) {
-      if (
-        error instanceof QueryFailedError &&
-        'code' in error &&
-        error.code === '23503' &&
-        'constraint' in error &&
-        error.constraint === 'FK_user_books_book'
-      ) {
-        return { kind: 'in_use' };
-      }
-      throw error;
+  async remove(
+    id: string,
+    manager: EntityManager,
+  ): Promise<Pick<Book, 'cover'> | null> {
+    // Блокировку, проверку внешних ключей и получение текущей обложки выполняет один DELETE.
+    const [rows] = await manager.query<[Pick<Book, 'cover'>[], number]>(
+      'DELETE FROM "book" WHERE "id" = $1 RETURNING "cover"',
+      [id],
+    );
+    return rows[0] ?? null;
+  }
+
+  // Распознаём только известные ограничения после отката транзакции.
+  getWriteConflict(error: unknown): BookWriteConflict | null {
+    if (
+      !(error instanceof QueryFailedError) ||
+      !('code' in error) ||
+      error.code !== '23503' ||
+      !('constraint' in error)
+    ) {
+      return null;
+    }
+    switch (error.constraint) {
+      case 'book_authors_authorId_fkey':
+        return 'authors_not_found';
+      case 'FK_user_books_book':
+        return 'book_in_use';
+      default:
+        return null;
     }
   }
 

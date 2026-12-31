@@ -19,6 +19,5 @@ import { Author } from './entities/author.entity';
     UpdateAuthorAction,
     DeleteAuthorAction,
   ],
-  exports: [AuthorsService],
 })
 export class AuthorsModule {}

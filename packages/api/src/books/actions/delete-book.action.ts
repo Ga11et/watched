@@ -1,6 +1,5 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { BookInUseError, BookNotFoundError } from '../books.errors';
 import { BooksService } from '../books.service';
 import type { DeleteBookResult } from '../books.types';
 
@@ -12,23 +11,23 @@ export class DeleteBookAction {
   ) {}
 
   async execute(id: string): Promise<DeleteBookResult> {
+    let coverToRemove: string | null = null;
     try {
-      const { cover } = await this.db.transaction((manager) =>
-        this.books.remove(id, manager),
-      );
-      if (cover !== null) {
-        await this.books.removeUnusedCover(cover).catch(() => undefined);
-      }
-      return { status: 'success', details: [], message: 'Книга удалена' };
+      return await this.db.transaction(async (manager) => {
+        const removed = await this.books.remove(id, manager);
+        if (!removed) {
+          return {
+            status: 'error',
+            details: { code: 'book_not_found' },
+            message: `Книга с ID ${id} не найдена`,
+          };
+        }
+        coverToRemove = removed.cover;
+        return { status: 'success', details: [], message: 'Книга удалена' };
+      });
     } catch (error: unknown) {
-      if (error instanceof BookNotFoundError) {
-        return {
-          status: 'error',
-          details: { code: 'book_not_found' },
-          message: error.message,
-        };
-      }
-      if (error instanceof BookInUseError) {
+      coverToRemove = null;
+      if (this.books.getWriteConflict(error) === 'book_in_use') {
         return {
           status: 'error',
           details: { code: 'book_in_use' },
@@ -40,6 +39,12 @@ export class DeleteBookAction {
         details: { code: 'internal_error' },
         message: 'Не удалось удалить книгу',
       };
+    } finally {
+      if (coverToRemove !== null) {
+        await this.books
+          .removeUnusedCover(coverToRemove)
+          .catch(() => undefined);
+      }
     }
   }
 }

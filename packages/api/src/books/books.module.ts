@@ -1,6 +1,5 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { AuthorsModule } from '../authors/authors.module';
 import { FilesModule } from '../files/files.module';
 import { CreateBookAction } from './actions/create-book.action';
 import { DeleteBookAction } from './actions/delete-book.action';
@@ -11,7 +10,7 @@ import { BooksService } from './books.service';
 import { Book } from './entities/book.entity';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Book]), AuthorsModule, FilesModule],
+  imports: [TypeOrmModule.forFeature([Book]), FilesModule],
   controllers: [BooksController],
   providers: [
     BooksRepository,

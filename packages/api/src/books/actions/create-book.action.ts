@@ -1,9 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { AuthorsService } from '../../authors/authors.service';
 import { FilesService } from '../../files/files.service';
 import type { UploadedFile } from '../../files/files.types';
-import { BookReferenceError } from '../books.errors';
 import { BooksService } from '../books.service';
 import type { CreateBookResult } from '../books.types';
 import type { CreateBookDto } from '../dto/body/create-book.dto';
@@ -14,7 +12,6 @@ export class CreateBookAction {
   constructor(
     private readonly db: DataSource,
     private readonly books: BooksService,
-    private readonly authors: AuthorsService,
     private readonly files: FilesService,
   ) {}
 
@@ -25,30 +22,18 @@ export class CreateBookAction {
     let upload: UploadedFile | null = null;
     let newCover: string | null = null;
     try {
-      const saved = await this.db.transaction(async (manager) => {
-        if (dto.authorIds?.length) {
-          const missing = await this.authors.findMissingIdsForUpdate(
-            dto.authorIds,
-            manager,
-          );
-          if (missing.length) {
-            throw new BookReferenceError(
-              'authors_not_found',
-              `Авторы не найдены: ${missing.join(', ')}`,
-            );
-          }
-        }
-
+      return await this.db.transaction(async (manager) => {
         if (dto.coverId != null) {
           upload = await this.files.take(
             { ownerId, fileId: dto.coverId },
             manager,
           );
           if (!upload) {
-            throw new BookReferenceError(
-              'cover_unavailable',
-              'Обложка недоступна',
-            );
+            return {
+              status: 'error',
+              details: { code: 'cover_unavailable' },
+              message: 'Обложка недоступна',
+            };
           }
           newCover = await this.books.saveCover(upload);
         }
@@ -58,20 +43,20 @@ export class CreateBookAction {
         book.pageCount = dto.pageCount ?? null;
         book.publishYear = dto.publishYear ?? null;
         book.cover = newCover;
-        return this.books.save(book, dto.authorIds, manager);
+        const saved = await this.books.save(book, dto.authorIds, manager);
+        return { status: 'success', details: saved, message: 'Книга создана' };
       });
-      return { status: 'success', details: saved, message: 'Книга создана' };
     } catch (error: unknown) {
       // После отката временная загрузка доступна для повторной попытки.
       upload = null;
       if (newCover) {
         await this.books.removeCover(newCover).catch(() => undefined);
       }
-      if (error instanceof BookReferenceError) {
+      if (this.books.getWriteConflict(error) === 'authors_not_found') {
         return {
           status: 'error',
-          details: { code: error.code },
-          message: error.message,
+          details: { code: 'authors_not_found' },
+          message: 'Один или несколько авторов не найдены',
         };
       }
       return {
