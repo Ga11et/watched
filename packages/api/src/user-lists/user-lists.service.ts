@@ -24,11 +24,24 @@ import { UpdateUserMovieDto } from './dto/update-user-movie.dto';
 import { UpdateUserSeriesDto } from './dto/update-user-series.dto';
 import { Book } from '../books/entities/book.entity';
 import { Author } from '../authors/entities/author.entity';
+import type { UserListMovieDto } from '../movies/dto/response/user-list-movie.dto';
 import { Movie } from '../movies/entities/movie.entity';
+import { toUserListMovieDto } from '../movies/movies.mapper';
 import * as fs from 'fs';
 import * as path from 'path';
 
-type UserMovieResponse = Omit<UserMovie, 'movieId'>;
+type UserMovieResponse = Pick<
+  UserMovie,
+  | 'id'
+  | 'userId'
+  | 'rating'
+  | 'watchedAt'
+  | 'comment'
+  | 'createdAt'
+  | 'updatedAt'
+> & {
+  movie: UserListMovieDto;
+};
 
 @Injectable()
 export class UserListsService {
@@ -246,16 +259,22 @@ export class UserListsService {
     });
     const moviesById = new Map(movies.map((movie) => [movie.id, movie]));
 
-    return records.map(({ movieId, ...record }) => {
-      const movie = moviesById.get(movieId);
+    return records.map((record) => {
+      const movie = moviesById.get(record.movieId);
       if (!movie) {
         throw new Error(
-          `UserMovie ${record.id} references missing Movie ${movieId}`,
+          `UserMovie ${record.id} references missing Movie ${record.movieId}`,
         );
       }
       return {
-        ...record,
-        movie: { ...movie, directors: movie.directors ?? [] },
+        id: record.id,
+        userId: record.userId,
+        rating: record.rating,
+        watchedAt: record.watchedAt,
+        comment: record.comment,
+        createdAt: record.createdAt,
+        updatedAt: record.updatedAt,
+        movie: toUserListMovieDto(movie),
       };
     });
   }

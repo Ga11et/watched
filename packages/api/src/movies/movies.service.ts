@@ -1,311 +1,91 @@
-import {
-  Injectable,
-  UnprocessableEntityException,
-  NotFoundException,
-  ConflictException,
-  InternalServerErrorException,
-} from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, MoreThanOrEqual, In, QueryFailedError } from 'typeorm';
-import { Movie } from './entities/movie.entity';
-import { CreateMovieDto } from './dto/create-movie.dto';
-import { UpdateMovieDto } from './dto/update-movie.dto';
-import * as fs from 'fs';
-import * as path from 'path';
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
+import { copyFile, mkdir, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { EntityManager } from 'typeorm';
 import { isUuid } from '../common/utils/uuid.util';
-import { Director } from '../directors/entities/director.entity';
-import { UserMovie } from '../user-lists/entities/user-movie.entity';
+import type { UploadedFile } from '../files/files.types';
+import type { ListMoviesQueryDto } from './dto/query/list-movies-query.dto';
+import type { MovieDto } from './dto/response/movie.dto';
+import type { MovieStatsDto } from './dto/response/movie-stats.dto';
+import type { Movie } from './entities/movie.entity';
+import { DirectorsNotFoundError, MovieInUseError } from './movies.errors';
+import { toMovieDto } from './movies.mapper';
+import { MoviesRepository } from './movies.repository';
+
+const extensions = new Map([
+  ['image/jpeg', '.jpg'],
+  ['image/png', '.png'],
+  ['image/gif', '.gif'],
+  ['image/webp', '.webp'],
+  ['image/avif', '.avif'],
+]);
 
 @Injectable()
 export class MoviesService {
-  private readonly uploadPath = path.join(process.cwd(), 'uploads', 'movies');
+  constructor(private readonly movies: MoviesRepository) {}
 
-  constructor(
-    @InjectRepository(Movie)
-    private moviesRepository: Repository<Movie>,
-    @InjectRepository(Director)
-    private directorsRepository: Repository<Director>,
-    @InjectRepository(UserMovie)
-    private userMoviesRepository: Repository<UserMovie>,
-  ) {
-    if (!fs.existsSync(this.uploadPath)) {
-      fs.mkdirSync(this.uploadPath, { recursive: true });
-    }
+  async findAll(query: ListMoviesQueryDto): Promise<MovieDto[]> {
+    const movies = await this.movies.findAll(query);
+    return movies.map(toMovieDto);
   }
 
-  async create(
-    createMovieDto: CreateMovieDto,
-    poster?: Express.Multer.File,
-  ): Promise<Movie> {
-    if (!createMovieDto.title?.trim()) {
-      throw new UnprocessableEntityException({
-        message: 'Произошла ошибка при создании фильма',
-        violations: { title: 'Название обязательно' },
-      });
-    }
-
-    const { directorIds, ...movieDto } = createMovieDto;
-    const directors = await this.getDirectorsByIds(directorIds);
-
-    let posterPath: string | null = null;
-
-    if (poster) {
-      const fileName = `${Date.now()}-${poster.originalname}`;
-      const filePath = path.join(this.uploadPath, fileName);
-      fs.writeFileSync(filePath, poster.buffer);
-      posterPath = `/uploads/movies/${fileName}`;
-    }
-
-    const movie = this.moviesRepository.create({
-      ...movieDto,
-      poster: posterPath,
-      directors,
-    });
-
-    const savedMovie = await this.moviesRepository.save(movie);
-    return this.findOne(savedMovie.id);
+  getStats(): Promise<MovieStatsDto> {
+    return this.movies.getStats();
   }
 
-  async findAll(
-    sortBy?: string,
-    sortOrder?: 'ASC' | 'DESC',
-    directorId?: string,
-    limit?: string,
-  ): Promise<Movie[]> {
-    const queryBuilder = this.moviesRepository
-      .createQueryBuilder('movie')
-      .leftJoinAndSelect('movie.directors', 'directors')
-      .distinct(true);
-
-    if (directorId) {
-      queryBuilder.innerJoin(
-        'movie.directors',
-        'directorFilter',
-        'directorFilter.id = :directorId',
-        { directorId },
-      );
-    }
-
-    if (sortBy) {
-      const validSortFields = ['title', 'genre', 'releaseYear', 'createdAt'];
-      if (validSortFields.includes(sortBy)) {
-        queryBuilder.orderBy(`movie.${sortBy}`, sortOrder || 'ASC');
-      }
-    } else {
-      // Default sorting
-      queryBuilder.orderBy('movie.createdAt', 'DESC');
-    }
-
-    if (limit) {
-      const limitNum = parseInt(limit, 10);
-      if (!isNaN(limitNum) && limitNum > 0) {
-        queryBuilder.limit(limitNum);
-      }
-    }
-
-    return queryBuilder.getMany();
+  async findOne(id: string): Promise<MovieDto> {
+    const movie = isUuid(id) ? await this.movies.findById(id) : null;
+    if (!movie) throw new NotFoundException(`Фильм с ID ${id} не найден`);
+    return toMovieDto(movie);
   }
 
-  async findOne(id: string): Promise<Movie> {
-    if (!isUuid(id)) {
-      throw new NotFoundException(`Фильм с ID ${id} не найден`);
-    }
-
-    const movie = await this.moviesRepository.findOne({
-      where: { id },
-      relations: { directors: true },
-    });
-    if (!movie) {
-      throw new NotFoundException(`Фильм с ID ${id} не найден`);
-    }
-    return movie;
-  }
-
-  async update(
+  async findByIdForUpdate(
     id: string,
-    updateMovieDto: UpdateMovieDto,
-    poster?: Express.Multer.File,
-  ): Promise<Movie> {
-    if (updateMovieDto.title !== undefined && !updateMovieDto.title?.trim()) {
-      throw new UnprocessableEntityException({
-        message: 'Произошла ошибка при обновлении фильма',
-        violations: { title: 'Название не может быть пустым' },
-      });
-    }
-
-    const movie = await this.findOne(id);
-    const { removePoster, directorIds, ...movieDto } = updateMovieDto;
-    const directors =
-      directorIds !== undefined
-        ? await this.getDirectorsByIds(directorIds)
-        : undefined;
-
-    // Удаление текущего постера если есть флаг removePoster или новый постер
-    if (movie.poster && (removePoster || poster)) {
-      const oldPosterPath = path.join(process.cwd(), movie.poster);
-      if (fs.existsSync(oldPosterPath)) {
-        fs.unlinkSync(oldPosterPath);
-      }
-      movie.poster = null;
-    }
-
-    // Сохранение нового постера если есть
-    if (poster) {
-      const fileName = `${Date.now()}-${poster.originalname}`;
-      const filePath = path.join(this.uploadPath, fileName);
-      fs.writeFileSync(filePath, poster.buffer);
-      movie.poster = `/uploads/movies/${fileName}`;
-    }
-
-    const updatedMovie = this.moviesRepository.merge(movie, {
-      ...movieDto,
-      poster: movie.poster,
-      updatedAt: new Date(),
-      ...(directors !== undefined ? { directors } : {}),
-    });
-
-    const savedMovie = await this.moviesRepository.save(updatedMovie);
-    if (directors !== undefined) {
-      const targetDirectorIds = directors.map((director) => director.id);
-      const movieWithRelations = await this.findOne(savedMovie.id);
-      const currentDirectorIds =
-        movieWithRelations.directors?.map((director) => {
-          return director.id;
-        }) || [];
-
-      const directorIdsToRemove = currentDirectorIds.filter((directorId) => {
-        return !targetDirectorIds.includes(directorId);
-      });
-      if (directorIdsToRemove.length > 0) {
-        await this.moviesRepository
-          .createQueryBuilder()
-          .relation(Movie, 'directors')
-          .of(savedMovie.id)
-          .remove(directorIdsToRemove);
-      }
-      const directorIdsToAdd = targetDirectorIds.filter((directorId) => {
-        return !currentDirectorIds.includes(directorId);
-      });
-      if (directorIdsToAdd.length > 0) {
-        await this.moviesRepository
-          .createQueryBuilder()
-          .relation(Movie, 'directors')
-          .of(savedMovie.id)
-          .add(directorIdsToAdd);
-      }
-    }
-    return this.findOne(savedMovie.id);
+    manager: EntityManager,
+  ): Promise<Movie | null> {
+    if (!isUuid(id)) return null;
+    return this.movies.findByIdForUpdate(id, manager);
   }
 
-  async remove(id: string): Promise<void> {
-    const movie = await this.findOne(id);
-    const isUsed = await this.userMoviesRepository.existsBy({ movieId: id });
-    if (isUsed) {
-      throw new ConflictException(
+  async save(
+    movie: Movie,
+    directorIds: readonly string[] | undefined,
+    manager: EntityManager,
+  ): Promise<MovieDto> {
+    const saved = await this.movies.save(movie, directorIds, manager);
+    if (!saved) throw new DirectorsNotFoundError();
+    return toMovieDto(saved);
+  }
+
+  async remove(id: string, manager: EntityManager): Promise<void> {
+    if (!(await this.movies.remove(id, manager))) {
+      throw new MovieInUseError(
         'Фильм используется в пользовательских списках',
       );
     }
+  }
 
-    try {
-      await this.moviesRepository.delete(id);
-    } catch (error: unknown) {
-      const message = 'Не удалось удалить фильм';
-      if (
-        error instanceof QueryFailedError &&
-        'code' in error &&
-        error.code === '23503'
-      ) {
-        throw new ConflictException(message, { cause: error });
-      }
-      throw new InternalServerErrorException(message, { cause: error });
-    }
+  async savePoster({ path, contentType }: UploadedFile): Promise<string> {
+    const name = randomUUID() + (extensions.get(contentType) ?? '.bin');
+    const folder = join('uploads', 'movies');
+    await mkdir(folder, { recursive: true });
+    await copyFile(path, join(folder, name), constants.COPYFILE_EXCL);
+    return `/uploads/movies/${name}`;
+  }
 
-    if (movie.poster) {
-      const posterPath = path.join(process.cwd(), movie.poster);
-      if (fs.existsSync(posterPath)) {
-        fs.unlinkSync(posterPath);
-      }
+  async removeUnusedPoster(poster: string): Promise<void> {
+    if (!(await this.movies.isPosterInUse(poster))) {
+      await this.removePoster(poster);
     }
   }
 
-  private async getDirectorsByIds(directorIds?: string[]): Promise<Director[]> {
-    if (!directorIds || directorIds.length === 0) {
-      return [];
+  async removePoster(poster: string): Promise<void> {
+    const name = /^\/uploads\/movies\/([^/\\]+)$/.exec(poster)?.[1];
+    if (!name || name === '.' || name === '..') {
+      throw new Error('Недопустимый путь к постеру фильма');
     }
-
-    const directors = await this.directorsRepository.findBy({
-      id: In(directorIds),
-    });
-    if (directors.length !== directorIds.length) {
-      throw new UnprocessableEntityException({
-        message: 'Произошла ошибка при обработке режиссёров фильма',
-        violations: { directorIds: 'Один или несколько режиссёров не найдены' },
-      });
-    }
-
-    return directorIds
-      .map((directorId) => {
-        return directors.find((director) => director.id === directorId);
-      })
-      .filter((director): director is Director => director !== undefined);
-  }
-
-  async getStats(): Promise<{
-    total: number;
-    thisMonth: number;
-    avgRating: number;
-  }> {
-    const now = new Date();
-    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-
-    const [total, thisMonth, avgRatingResult]: [
-      number,
-      number,
-      { avgRating?: string } | undefined,
-    ] = await Promise.all([
-      this.moviesRepository.count(),
-      this.moviesRepository.count({
-        where: {
-          createdAt: MoreThanOrEqual(startOfMonth),
-        },
-      }),
-      this.getUserMoviesAverageRating(),
-    ]);
-
-    return {
-      total,
-      thisMonth,
-      avgRating: avgRatingResult?.avgRating
-        ? parseFloat(avgRatingResult.avgRating)
-        : 0,
-    };
-  }
-
-  private async getUserMoviesAverageRating(): Promise<
-    { avgRating?: string } | undefined
-  > {
-    try {
-      return await this.moviesRepository.manager
-        .createQueryBuilder()
-        .select('AVG(userMovie.rating)', 'avgRating')
-        .from('user_movies', 'userMovie')
-        .where('userMovie.rating IS NOT NULL')
-        .getRawOne<{ avgRating?: string }>();
-    } catch (error: unknown) {
-      if (this.hasMissingTableError(error)) {
-        // Keep stats endpoint resilient in isolated test modules without user list tables.
-        return undefined;
-      }
-
-      throw error;
-    }
-  }
-
-  private hasMissingTableError(error: unknown): boolean {
-    if (!error || typeof error !== 'object' || !('code' in error)) {
-      return false;
-    }
-
-    return error.code === '42P01';
+    await rm(join('uploads', 'movies', name), { force: true });
   }
 }
