@@ -1,4 +1,5 @@
 import type { OpenAPIObject } from '@nestjs/swagger';
+import jwt from 'jsonwebtoken';
 import request from 'supertest';
 import { User } from '../../src/users/entities/user.entity';
 import { GUEST_USER_ID, UserRole } from '../../src/users/users.constants';
@@ -155,6 +156,16 @@ describe('CurrentUserController (e2e)', () => {
       );
     });
 
+    it('отклоняет подписанный токен без срока действия', async () => {
+      const secret = process.env.JWT_SECRET;
+      if (!secret) throw new Error('В тестах нужен JWT_SECRET');
+      const token = jwt.sign({ userId: actors.user.id }, secret);
+      await expectUnauthorized(
+        me().auth(token, { type: 'bearer' }),
+        'Invalid token',
+      );
+    });
+
     it('отклоняет подписанный токен с неверным UUID пользователя', async () => {
       await expectUnauthorized(
         me().auth(tokenWithInvalidUserId(), { type: 'bearer' }),
@@ -190,6 +201,22 @@ describe('CurrentUserController (e2e)', () => {
           isActive: guest.isActive,
           updatedAt: guest.updatedAt,
         });
+      }
+    });
+
+    it('при неизвестном алгоритме JWT возвращает 500 без запроса нового токена', async () => {
+      const algorithm = process.env.JWT_ALGORITHM;
+      process.env.JWT_ALGORITHM = 'unsupported';
+      try {
+        const response = await getProfile(actors.user).expect(500, {
+          status: 500,
+          message: 'Internal server error',
+          violations: {},
+        });
+        expect(response.headers).not.toHaveProperty('www-authenticate');
+      } finally {
+        if (algorithm === undefined) delete process.env.JWT_ALGORITHM;
+        else process.env.JWT_ALGORITHM = algorithm;
       }
     });
 

@@ -1,9 +1,4 @@
-import {
-  MiddlewareConsumer,
-  Module,
-  NestModule,
-  RequestMethod,
-} from '@nestjs/common';
+import { Module } from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ServeStaticModule } from '@nestjs/serve-static';
@@ -22,9 +17,7 @@ import { DevelopersModule } from './developers/developers.module';
 import { UserListsModule } from './user-lists/user-lists.module';
 import { AuthModule } from './auth/auth.module';
 import { UsersModule } from './users/users.module';
-import { AuthMiddleware } from './auth/auth.middleware';
-import { AdminMiddleware } from './auth/admin.middleware';
-import { ApiExceptionFilter } from './auth/api-exception.filter';
+import { ApiExceptionFilter } from './common/api-exception.filter';
 import { getDatabaseOptions } from './database/database.config';
 
 @Module({
@@ -50,83 +43,10 @@ import { getDatabaseOptions } from './database/database.config';
   controllers: [AppController],
   providers: [
     AppService,
-    AuthMiddleware,
-    AdminMiddleware,
     {
       provide: APP_FILTER,
       useClass: ApiExceptionFilter,
     },
   ],
 })
-export class AppModule implements NestModule {
-  configure(consumer: MiddlewareConsumer): void {
-    consumer
-      .apply(AuthMiddleware)
-      .forRoutes(
-        { path: 'auth/me', method: RequestMethod.GET },
-        { path: 'files', method: RequestMethod.POST },
-        { path: 'users', method: RequestMethod.ALL },
-        { path: 'users/(.*)', method: RequestMethod.ALL },
-        { path: 'books', method: RequestMethod.GET },
-        { path: 'books/(.*)', method: RequestMethod.GET },
-        { path: 'books', method: RequestMethod.POST },
-        { path: 'books/:id', method: RequestMethod.PATCH },
-        { path: 'books/:id', method: RequestMethod.DELETE },
-        { path: 'movies', method: RequestMethod.GET },
-        { path: 'movies/(.*)', method: RequestMethod.GET },
-        { path: 'movies', method: RequestMethod.POST },
-        { path: 'movies/:id', method: RequestMethod.PATCH },
-        { path: 'movies/:id', method: RequestMethod.DELETE },
-        { path: 'series', method: RequestMethod.GET },
-        { path: 'series/(.*)', method: RequestMethod.GET },
-        { path: 'games', method: RequestMethod.GET },
-        { path: 'games/(.*)', method: RequestMethod.GET },
-        { path: 'authors', method: RequestMethod.GET },
-        { path: 'authors/(.*)', method: RequestMethod.GET },
-        { path: 'authors', method: RequestMethod.POST },
-        { path: 'authors/:id', method: RequestMethod.PATCH },
-        { path: 'authors/:id', method: RequestMethod.DELETE },
-        { path: 'directors', method: RequestMethod.GET },
-        { path: 'directors/(.*)', method: RequestMethod.GET },
-        { path: 'directors', method: RequestMethod.POST },
-        { path: 'directors/:id', method: RequestMethod.PATCH },
-        { path: 'directors/:id', method: RequestMethod.DELETE },
-        { path: 'publishers', method: RequestMethod.GET },
-        { path: 'publishers/(.*)', method: RequestMethod.GET },
-        { path: 'publishers', method: RequestMethod.POST },
-        { path: 'publishers/:id', method: RequestMethod.PATCH },
-        { path: 'publishers/:id', method: RequestMethod.DELETE },
-        { path: 'developers', method: RequestMethod.GET },
-        { path: 'developers/(.*)', method: RequestMethod.GET },
-        { path: 'developers', method: RequestMethod.POST },
-        { path: 'developers/:id', method: RequestMethod.PATCH },
-        { path: 'developers/:id', method: RequestMethod.DELETE },
-        { path: 'user-books', method: RequestMethod.ALL },
-        { path: 'user-books/(.*)', method: RequestMethod.ALL },
-        { path: 'user-movies', method: RequestMethod.GET },
-        { path: 'user-movies/stats', method: RequestMethod.GET },
-        { path: 'user-movies', method: RequestMethod.POST },
-        { path: 'user-movies/:id', method: RequestMethod.PUT },
-        { path: 'user-movies/:id', method: RequestMethod.DELETE },
-        { path: 'user-series', method: RequestMethod.ALL },
-        { path: 'user-series/(.*)', method: RequestMethod.ALL },
-        { path: 'user-games', method: RequestMethod.ALL },
-        { path: 'user-games/(.*)', method: RequestMethod.ALL },
-        { path: 'user-authors', method: RequestMethod.ALL },
-        { path: 'user-authors/(.*)', method: RequestMethod.ALL },
-        { path: 'user-directors', method: RequestMethod.ALL },
-        { path: 'user-directors/(.*)', method: RequestMethod.ALL },
-      );
-
-    consumer
-      .apply(AuthMiddleware, AdminMiddleware)
-      .forRoutes(
-        { path: 'series', method: RequestMethod.POST },
-        { path: 'series/:id', method: RequestMethod.PUT },
-        { path: 'series/:id', method: RequestMethod.DELETE },
-        { path: 'games', method: RequestMethod.POST },
-        { path: 'games/:id', method: RequestMethod.PUT },
-        { path: 'games/:id', method: RequestMethod.DELETE },
-      );
-  }
-}
+export class AppModule {}

@@ -1,9 +1,11 @@
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
 import { UsersModule } from '../users/users.module';
 import { LoginAsGuestAction } from './actions/login-as-guest.action';
 import { LoginAction } from './actions/login.action';
 import { RegisterUserAction } from './actions/register-user.action';
 import { AuthController } from './auth.controller';
+import { AuthGuard } from './auth.guards';
 import { JwtService } from './jwt.service';
 import { ResolveSessionQuery } from './queries/resolve-session.query';
 
@@ -16,7 +18,7 @@ import { ResolveSessionQuery } from './queries/resolve-session.query';
     LoginAction,
     LoginAsGuestAction,
     ResolveSessionQuery,
+    { provide: APP_GUARD, useClass: AuthGuard },
   ],
-  exports: [ResolveSessionQuery],
 })
 export class AuthModule {}

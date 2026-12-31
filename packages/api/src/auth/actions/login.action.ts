@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { UsersForAuthService } from '../../users/users-for-auth.service';
-import { toAuthUserDto } from '../../users/users.mapper';
 import type { LoginUserInput } from '../../users/users.types';
+import { toAuthResponseDto } from '../auth.mapper';
 import type { LoginResult } from '../auth.types';
 import { JwtService } from '../jwt.service';
 
@@ -19,10 +19,10 @@ export class LoginAction {
         case 'success':
           return {
             status: 'success',
-            details: {
-              token: this.jwt.generateToken(result.user),
-              user: toAuthUserDto(result.user),
-            },
+            details: toAuthResponseDto(
+              this.jwt.generateToken(result.user),
+              result.user,
+            ),
             message: 'Пользователь вошёл в систему',
           };
         case 'invalid_credentials':

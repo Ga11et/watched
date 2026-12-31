@@ -9,8 +9,29 @@ import { isUuid } from '../common/utils/uuid.util';
 import type { UserAccount } from '../users/users.types';
 import type { JwtPayload, VerifyTokenResult } from './auth.types';
 
-interface GenerateTokenOptions {
-  expiresIn?: SignOptions['expiresIn'];
+const signingAlgorithms = [
+  'HS256',
+  'HS384',
+  'HS512',
+  'RS256',
+  'RS384',
+  'RS512',
+  'ES256',
+  'ES384',
+  'ES512',
+  'PS256',
+  'PS384',
+  'PS512',
+] as const satisfies readonly Algorithm[];
+
+function isLifetime(
+  value: string,
+): value is Extract<SignOptions['expiresIn'], string> {
+  return (
+    /^(?:\d+|\d*\.\d+) *(?:years?|yrs?|y|weeks?|w|days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s|milliseconds?|msecs?|ms)?$/i.test(
+      value,
+    ) && parseFloat(value) > 0
+  );
 }
 
 @Injectable()
@@ -18,7 +39,7 @@ export class JwtService {
   private getSecret(): string {
     const secret = process.env.JWT_SECRET;
 
-    if (!secret) {
+    if (!secret?.trim()) {
       throw new Error('JWT_SECRET not configured');
     }
 
@@ -26,16 +47,20 @@ export class JwtService {
   }
 
   private getAlgorithm(): Algorithm {
-    return (process.env.JWT_ALGORITHM as Algorithm) || 'HS256';
+    const configured = process.env.JWT_ALGORITHM ?? 'HS256';
+    const algorithm = signingAlgorithms.find((name) => name === configured);
+    if (!algorithm) throw new Error('Invalid JWT_ALGORITHM');
+    return algorithm;
   }
 
   private getDefaultExpiresIn(): NonNullable<SignOptions['expiresIn']> {
-    return (process.env.JWT_EXPIRES_IN as SignOptions['expiresIn']) || '24h';
+    const lifetime = process.env.JWT_EXPIRES_IN ?? '24h';
+    if (!isLifetime(lifetime)) throw new Error('Invalid JWT_EXPIRES_IN');
+    return lifetime;
   }
 
   generateToken(
     user: Pick<UserAccount, 'id' | 'username' | 'name' | 'role'>,
-    options?: GenerateTokenOptions,
   ): string {
     const payload: JwtPayload = {
       userId: user.id,
@@ -46,17 +71,22 @@ export class JwtService {
 
     return jwt.sign(payload, this.getSecret(), {
       algorithm: this.getAlgorithm(),
-      expiresIn: options?.expiresIn || this.getDefaultExpiresIn(),
+      expiresIn: this.getDefaultExpiresIn(),
     });
   }
 
   verifyToken(token: string): VerifyTokenResult {
     try {
-      const decoded = jwt.verify(token, this.getSecret(), {
+      const decoded: unknown = jwt.verify(token, this.getSecret(), {
         algorithms: [this.getAlgorithm()],
       });
       if (
-        typeof decoded === 'string' ||
+        typeof decoded !== 'object' ||
+        decoded === null ||
+        !('exp' in decoded) ||
+        typeof decoded.exp !== 'number' ||
+        !Number.isFinite(decoded.exp) ||
+        !('userId' in decoded) ||
         typeof decoded.userId !== 'string' ||
         !isUuid(decoded.userId)
       ) {

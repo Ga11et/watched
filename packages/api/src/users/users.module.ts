@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { UserListsModule } from '../user-lists/user-lists.module';
+import { UserListsForUsersModule } from '../user-lists/user-lists-for-users.module';
 import { ChangeUserRoleAction } from './actions/change-user-role.action';
 import { CreateUserAction } from './actions/create-user.action';
 import { DeactivateUserAction } from './actions/deactivate-user.action';
@@ -10,17 +10,19 @@ import { CurrentUserController } from './current-user.controller';
 import { User } from './entities/user.entity';
 import { GetUserDeletionSummaryQuery } from './queries/get-user-deletion-summary.query';
 import { UsersForAuthService } from './users-for-auth.service';
+import { UsersForUserListsService } from './users-for-user-lists.service';
 import { UsersController } from './users.controller';
 import { UsersRepository } from './users.repository';
 import { UsersService } from './users.service';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([User]), UserListsModule],
+  imports: [TypeOrmModule.forFeature([User]), UserListsForUsersModule],
   controllers: [UsersController, CurrentUserController],
   providers: [
     UsersRepository,
     UsersService,
     UsersForAuthService,
+    UsersForUserListsService,
     CreateUserAction,
     UpdateUserAction,
     ChangeUserRoleAction,
@@ -28,6 +30,6 @@ import { UsersService } from './users.service';
     GetUserDeletionSummaryQuery,
     DeleteUserAction,
   ],
-  exports: [UsersForAuthService, CreateUserAction],
+  exports: [UsersForAuthService, UsersForUserListsService, CreateUserAction],
 })
 export class UsersModule {}

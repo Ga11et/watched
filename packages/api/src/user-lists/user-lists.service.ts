@@ -7,8 +7,14 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, MoreThanOrEqual, QueryFailedError, Repository } from 'typeorm';
-import { UserRole } from '../users/entities/user.entity';
+import {
+  type EntityManager,
+  In,
+  MoreThanOrEqual,
+  QueryFailedError,
+  Repository,
+} from 'typeorm';
+import { UserRole } from '../users/users.constants';
 import { UserBook } from './entities/user-book.entity';
 import { UserMovie } from './entities/user-movie.entity';
 import { UserSeries } from './entities/user-series.entity';
@@ -24,23 +30,19 @@ import { UpdateUserMovieDto } from './dto/update-user-movie.dto';
 import { UpdateUserSeriesDto } from './dto/update-user-series.dto';
 import { Book } from '../books/entities/book.entity';
 import { Author } from '../authors/entities/author.entity';
-import type { UserListMovieDto } from '../movies/dto/response/user-list-movie.dto';
 import { Movie } from '../movies/entities/movie.entity';
-import { toUserListMovieDto } from '../movies/movies.mapper';
+import { toUserMovieResponse } from './user-lists.mapper';
+import { UserListsRepository } from './user-lists.repository';
+import type {
+  ListsByOwner,
+  UserListCounts,
+  UserMovieResponse,
+} from './user-lists.types';
 import * as fs from 'fs';
 import * as path from 'path';
 
-type UserMovieResponse = Pick<
-  UserMovie,
-  | 'id'
-  | 'userId'
-  | 'rating'
-  | 'watchedAt'
-  | 'comment'
-  | 'createdAt'
-  | 'updatedAt'
-> & {
-  movie: UserListMovieDto;
+type ListReaders = {
+  [K in keyof ListsByOwner]: () => Promise<ListsByOwner[K]>;
 };
 
 @Injectable()
@@ -52,6 +54,7 @@ export class UserListsService {
   );
 
   constructor(
+    private readonly lists: UserListsRepository,
     @InjectRepository(UserBook)
     private readonly userBooksRepository: Repository<UserBook>,
     @InjectRepository(UserMovie)
@@ -266,16 +269,7 @@ export class UserListsService {
           `UserMovie ${record.id} references missing Movie ${record.movieId}`,
         );
       }
-      return {
-        id: record.id,
-        userId: record.userId,
-        rating: record.rating,
-        watchedAt: record.watchedAt,
-        comment: record.comment,
-        createdAt: record.createdAt,
-        updatedAt: record.updatedAt,
-        movie: toUserListMovieDto(movie),
-      };
+      return toUserMovieResponse(record, movie);
     });
   }
 
@@ -287,6 +281,7 @@ export class UserListsService {
     }
 
     const [record] = await this.withCatalogMovies([movie]);
+    if (!record) throw new NotFoundException('UserMovie not found');
     return record;
   }
 
@@ -568,26 +563,41 @@ export class UserListsService {
     return { id };
   }
 
-  getUserBooksByGuid(guid: string): Promise<UserBook[]> {
-    return this.userBooksRepository.find({
-      where: { userId: guid },
-      relations: { book: true },
-    });
+  async checkEntryOwner(
+    list: keyof UserListCounts,
+    ids: { readonly entryId: string; readonly actorId: string },
+  ): Promise<void> {
+    const owner = await this.lists.findOwnerId(list, ids.entryId);
+    if (!owner) throw new NotFoundException('Record not found');
+    if (owner !== ids.actorId) throw new ForbiddenException('Access denied');
   }
 
-  async getUserMoviesByGuid(guid: string): Promise<UserMovieResponse[]> {
-    const records = await this.userMoviesRepository.find({
-      where: { userId: guid },
-    });
-    return this.withCatalogMovies(records);
+  async findMovieEntry(
+    id: string,
+    manager: EntityManager,
+  ): Promise<UserMovieResponse | null> {
+    const entry = await this.lists.findMovie(id, manager);
+    return entry ? toUserMovieResponse(entry, entry.movie) : null;
   }
 
-  getUserSeriesByGuid(guid: string): Promise<UserSeries[]> {
-    return this.userSeriesRepository.find({ where: { userId: guid } });
-  }
-
-  getUserGamesByGuid(guid: string): Promise<UserGame[]> {
-    return this.userGamesRepository.find({ where: { userId: guid } });
+  getByOwner<K extends keyof ListsByOwner>(
+    list: K,
+    userId: string,
+    manager: EntityManager,
+  ): Promise<ListsByOwner[K]> {
+    const read: ListReaders = {
+      books: () => this.lists.booksByOwner(userId, manager),
+      movies: async () => {
+        const entries = await this.lists.moviesByOwner(userId, manager);
+        return entries.map((entry) => toUserMovieResponse(entry, entry.movie));
+      },
+      series: () => this.lists.seriesByOwner(userId, manager),
+      games: () => this.lists.gamesByOwner(userId, manager),
+      // До реализации списков авторов и режиссёров сохраняем пустые ответы.
+      authors: () => Promise.resolve([]),
+      directors: () => Promise.resolve([]),
+    };
+    return read[list]();
   }
 
   private ensureCanMutate(actor: AuthUser): void {

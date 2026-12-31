@@ -7,6 +7,13 @@ import type { UserRole } from './users.constants';
 
 export type UserEditScope = 'own' | 'any';
 
+export interface ListOwnerLookup {
+  readonly userId: string;
+  readonly scope: 'active' | 'all';
+}
+
+export type ListOwnerVisibility = 'visible' | 'hidden' | 'internal_error';
+
 export interface UsersAccess {
   readonly actorId: string;
   readonly readScope: 'active' | 'all';

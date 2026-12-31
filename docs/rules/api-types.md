@@ -159,7 +159,7 @@ const visibleByStatus = {
 - Проверяйте форму данных внешнего API, значения из `process.env` и поля токена перед
   использованием. Различайте `JwtPayload` и `AuthUser`. На защищённых маршрутах
   используйте `RequestWithUser` из `auth/auth.types.ts` в guards и контроллерах.
-  После `AuthMiddleware` в `request.user` находится проверенный инициатор с актуальной ролью.
+  После глобального `AuthGuard` в `request.user` находится проверенный инициатор с актуальной ролью.
 - В репозитории задавайте тип строки для [сырых результатов TypeORM](https://typeorm.io/docs/query-builder/select-query-builder/),
   например `getRawMany<AverageRatingRow>()`. Тип должен соответствовать выбранным полям
   и их именам. Проверяйте и преобразуйте строковые числа, даты и `null` до передачи

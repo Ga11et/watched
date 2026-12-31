@@ -7,12 +7,16 @@ import {
   Put,
   Delete,
   Query,
+  UseGuards,
   UseInterceptors,
   UploadedFile,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
+  ApiBearerAuth,
+  ApiForbiddenResponse,
   ApiTags,
+  ApiUnauthorizedResponse,
   ApiOperation,
   ApiResponse,
   ApiParam,
@@ -20,17 +24,32 @@ import {
   ApiQuery,
   ApiConsumes,
 } from '@nestjs/swagger';
+import { ApiErrorDto } from '../common/dto/response/api-error.dto';
+import { adminOnlyGuard } from './games.guards';
 import { GamesService } from './games.service';
 import { Game } from './entities/game.entity';
 import { CreateGameDto } from './dto/create-game.dto';
 import { UpdateGameDto } from './dto/update-game.dto';
 
 @ApiTags('games')
+@ApiBearerAuth()
+@ApiUnauthorizedResponse({
+  type: ApiErrorDto,
+  description: 'Требуется активная сессия',
+  headers: {
+    'WWW-Authenticate': { schema: { type: 'string', example: 'Bearer' } },
+  },
+})
 @Controller('games')
 export class GamesController {
   constructor(private readonly gamesService: GamesService) {}
 
   @Post()
+  @UseGuards(adminOnlyGuard)
+  @ApiForbiddenResponse({
+    type: ApiErrorDto,
+    description: 'Требуются права администратора',
+  })
   @UseInterceptors(FileInterceptor('cover'))
   @ApiConsumes('multipart/form-data')
   @ApiOperation({
@@ -139,6 +158,11 @@ export class GamesController {
   }
 
   @Put(':id')
+  @UseGuards(adminOnlyGuard)
+  @ApiForbiddenResponse({
+    type: ApiErrorDto,
+    description: 'Требуются права администратора',
+  })
   @UseInterceptors(FileInterceptor('cover'))
   @ApiConsumes('multipart/form-data')
   @ApiOperation({
@@ -172,6 +196,11 @@ export class GamesController {
   }
 
   @Delete(':id')
+  @UseGuards(adminOnlyGuard)
+  @ApiForbiddenResponse({
+    type: ApiErrorDto,
+    description: 'Требуются права администратора',
+  })
   @ApiOperation({
     summary: 'Удалить игру',
     description: 'Удаляет игру из справочника',

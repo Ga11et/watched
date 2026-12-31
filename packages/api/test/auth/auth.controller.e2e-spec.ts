@@ -5,6 +5,7 @@ import { GUEST_USER_ID, UserRole } from '../../src/users/users.constants';
 import {
   createActor,
   createActors,
+  expiredToken,
   startApi,
   TEST_PASSWORD,
   type Actor,
@@ -218,7 +219,35 @@ describe('AuthController (e2e)', () => {
     await api?.close();
   });
 
+  it.each(['/auth/login', '/auth/register'])(
+    'POST %s отклоняет неподдерживаемый тип тела до проверки полей',
+    async (path) => {
+      await request(api.server)
+        .post(path)
+        .type('text')
+        .send('invalid')
+        .expect(415, {
+          status: 415,
+          message: 'Ожидается application/json',
+          violations: {},
+        });
+    },
+  );
+
   describe('POST /auth/register', () => {
+    it('не требует действующей сессии для регистрации', async () => {
+      const username = 'register_with_old_token';
+      const response = await register({ ...registration, username }).auth(
+        'invalid',
+        { type: 'bearer' },
+      );
+      await expectRegistration(response, {
+        username,
+        name: registration.name,
+        email: null,
+      });
+    });
+
     it('откатывает создание аккаунта при ошибке выпуска JWT', async () => {
       const identity = {
         name: registration.name,
@@ -621,6 +650,21 @@ describe('AuthController (e2e)', () => {
   });
 
   describe('POST /auth/login', () => {
+    it('разрешает новый вход с просроченной сессией в заголовке', async () => {
+      const response = await login(credentials)
+        .auth(expiredToken(actors.user), { type: 'bearer' })
+        .expect(200);
+      await expectSession(response, owner);
+    });
+
+    it('отличает ошибку пароля от требования Bearer', async () => {
+      const response = await login({
+        ...credentials,
+        password: 'wrong-password',
+      }).expect(401, unauthorized('Invalid credentials'));
+      expect(response.headers).not.toHaveProperty('www-authenticate');
+    });
+
     it('при ошибке выпуска JWT возвращает 500 без профиля и деталей сбоя', async () => {
       await withInvalidTokenLifetime(async () => {
         await login(credentials).expect(500, serverError);
@@ -763,16 +807,25 @@ describe('AuthController (e2e)', () => {
       await expectSession(response, guest);
     });
 
-    it('игнорирует попытку выбрать чужой аккаунт в теле запроса', async () => {
+    it('позволяет гостевой вход при недействительном токене в заголовке', async () => {
       const response = await loginAsGuest()
+        .auth('invalid', { type: 'bearer' })
+        .expect(200);
+      await expectSession(response, guest);
+    });
+
+    it('отклоняет попытку выбрать чужой аккаунт в теле запроса', async () => {
+      await loginAsGuest()
         .send({
           id: actors.admin.id,
           username: actors.admin.username,
           role: UserRole.ADMIN,
         })
-        .expect(200);
-
-      await expectSession(response, guest);
+        .expect(422, {
+          status: 422,
+          message: 'Тело запроса не допускается',
+          violations: {},
+        });
     });
 
     it('не выдаёт новую сессию деактивированного гостя', async () => {
@@ -808,19 +861,19 @@ describe('AuthController (e2e)', () => {
         path: '/auth/register',
         body: 'RegisterDto',
         success: 201,
-        errors: [400, 422, 500],
+        errors: [400, 415, 422, 500],
       },
       {
         path: '/auth/login',
         body: 'LoginDto',
         success: 200,
-        errors: [400, 401, 422, 500],
+        errors: [400, 401, 415, 422, 500],
       },
       {
         path: '/auth/guest',
         body: null,
         success: 200,
-        errors: [400, 401, 500],
+        errors: [400, 401, 422, 500],
       },
     ])(
       'описывает публичный POST $path и ошибки ApiErrorDto',

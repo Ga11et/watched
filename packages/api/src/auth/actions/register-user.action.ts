@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { CreateUserAction } from '../../users/actions/create-user.action';
-import { toAuthUserDto } from '../../users/users.mapper';
 import type { CreateUserInput } from '../../users/users.types';
+import { toAuthResponseDto } from '../auth.mapper';
 import type { RegisterUserResult } from '../auth.types';
 import { JwtService } from '../jwt.service';
 
@@ -33,10 +33,10 @@ export class RegisterUserAction {
 
         return {
           status: 'success',
-          details: {
-            token: this.jwt.generateToken(result.details),
-            user: toAuthUserDto(result.details),
-          },
+          details: toAuthResponseDto(
+            this.jwt.generateToken(result.details),
+            result.details,
+          ),
           message: 'Пользователь зарегистрирован',
         };
       });

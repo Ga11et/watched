@@ -2429,7 +2429,25 @@ describe('UsersController (e2e)', () => {
 
         await profile(user.id).expect(404, notFound);
         for (const kind of kinds) {
-          await entries(user.id, kind).expect(200, []);
+          await entries(user.id, kind).expect(404, notFound);
+        }
+
+        // Без владельца ответ 404 скрывает даже оставшиеся записи. Проверяем
+        // отсутствие записей через HTTP после восстановления только аккаунта.
+        const users = api.db.getRepository(User);
+        await users.insert({
+          id: user.id,
+          name: user.name,
+          username: user.username,
+          email: user.email,
+          passwordHash: '!',
+        });
+        try {
+          for (const kind of kinds) {
+            await entries(user.id, kind).expect(200, []);
+          }
+        } finally {
+          await users.delete(user.id);
         }
       },
     );

@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { UsersForAuthService } from '../../users/users-for-auth.service';
-import { toAuthUserDto } from '../../users/users.mapper';
+import { toAuthResponseDto } from '../auth.mapper';
 import type { LoginAsGuestResult } from '../auth.types';
 import { JwtService } from '../jwt.service';
 
@@ -18,10 +18,10 @@ export class LoginAsGuestAction {
         case 'success':
           return {
             status: 'success',
-            details: {
-              token: this.jwt.generateToken(result.user),
-              user: toAuthUserDto(result.user),
-            },
+            details: toAuthResponseDto(
+              this.jwt.generateToken(result.user),
+              result.user,
+            ),
             message: 'Выполнен вход в общий гостевой аккаунт',
           };
         case 'missing':

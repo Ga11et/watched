@@ -1,11 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
-import { UserListsRepository } from './user-lists.repository';
+import { UserListsForUsersRepository } from './user-lists-for-users.repository';
 import type { UserListCounts } from './user-lists.types';
 
 @Injectable()
 export class UserListsForUsersService {
-  constructor(private readonly lists: UserListsRepository) {}
+  constructor(private readonly lists: UserListsForUsersRepository) {}
 
   async countByUserId(
     userId: string,

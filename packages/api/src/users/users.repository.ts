@@ -5,6 +5,7 @@ import { isUuid } from '../common/utils/uuid.util';
 import { User } from './entities/user.entity';
 import type {
   ActiveActor,
+  ListOwnerLookup,
   StoredUser,
   TakenIdentifiers,
   UserChanges,
@@ -72,6 +73,16 @@ export class UsersRepository {
 
   findById(id: string): Promise<StoredUser | null> {
     return this.users.findOneBy({ id });
+  }
+
+  hasVisibleOwner(
+    { userId, scope }: ListOwnerLookup,
+    manager: EntityManager,
+  ): Promise<boolean> {
+    return manager.existsBy(User, {
+      id: userId,
+      ...(scope !== 'all' && { isActive: true }),
+    });
   }
 
   findActiveActor(id: string): Promise<ActiveActor | null> {

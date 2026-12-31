@@ -2,9 +2,11 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { UserListsController } from './user-lists.controller';
 import { UserListsService } from './user-lists.service';
-import { UserListsForUsersService } from './user-lists-for-users.service';
+import { UsersModule } from '../users/users.module';
+import { GetUserListQuery } from './queries/get-user-list.query';
+import { GetUserMovieQuery } from './queries/get-user-movie.query';
 import { UserListsRepository } from './user-lists.repository';
-import { RolesGuard } from '../auth/roles.guard';
+
 import { UserBook } from './entities/user-book.entity';
 import { UserMovie } from './entities/user-movie.entity';
 import { UserSeries } from './entities/user-series.entity';
@@ -15,6 +17,7 @@ import { Movie } from '../movies/entities/movie.entity';
 
 @Module({
   imports: [
+    UsersModule,
     TypeOrmModule.forFeature([
       UserBook,
       UserMovie,
@@ -28,10 +31,9 @@ import { Movie } from '../movies/entities/movie.entity';
   controllers: [UserListsController],
   providers: [
     UserListsService,
-    RolesGuard,
     UserListsRepository,
-    UserListsForUsersService,
+    GetUserListQuery,
+    GetUserMovieQuery,
   ],
-  exports: [UserListsForUsersService],
 })
 export class UserListsModule {}
