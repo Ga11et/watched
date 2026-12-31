@@ -1,12 +1,15 @@
 import {
-  Controller,
-  Get,
-  Post,
   Body,
-  Param,
-  Put,
+  Controller,
   Delete,
+  Get,
+  InternalServerErrorException,
+  NotFoundException,
+  Param,
+  Post,
+  Put,
   Query,
+  UnprocessableEntityException,
   UseGuards,
   UseInterceptors,
   UploadedFile,
@@ -14,6 +17,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
   ApiForbiddenResponse,
+  ApiInternalServerErrorResponse,
   ApiTags,
   ApiOperation,
   ApiResponse,
@@ -24,17 +28,30 @@ import {
 } from '@nestjs/swagger';
 import { ApiBearerSession } from '../auth/auth.decorators';
 import { ApiErrorDto } from '../common/dto/response/api-error.dto';
+import { CreateGameAction } from './actions/create-game.action';
+import { DeleteGameAction } from './actions/delete-game.action';
+import { UpdateGameAction } from './actions/update-game.action';
+import { CreateGameDto } from './dto/create-game.dto';
+import { GameStatsDto } from './dto/response/game-stats.dto';
+import { GameDto } from './dto/response/game.dto';
+import { UpdateGameDto } from './dto/update-game.dto';
 import { adminOnlyGuard } from './games.guards';
 import { GamesService } from './games.service';
-import { Game } from './entities/game.entity';
-import { CreateGameDto } from './dto/create-game.dto';
-import { UpdateGameDto } from './dto/update-game.dto';
 
 @ApiTags('games')
 @ApiBearerSession()
+@ApiInternalServerErrorResponse({
+  type: ApiErrorDto,
+  description: 'Ошибка сервера',
+})
 @Controller('games')
 export class GamesController {
-  constructor(private readonly gamesService: GamesService) {}
+  constructor(
+    private readonly gamesService: GamesService,
+    private readonly createGame: CreateGameAction,
+    private readonly updateGame: UpdateGameAction,
+    private readonly deleteGame: DeleteGameAction,
+  ) {}
 
   @Post()
   @UseGuards(adminOnlyGuard)
@@ -43,7 +60,7 @@ export class GamesController {
     description: 'Требуются права администратора',
   })
   @UseInterceptors(FileInterceptor('cover'))
-  @ApiConsumes('multipart/form-data')
+  @ApiConsumes('application/json', 'multipart/form-data')
   @ApiOperation({
     summary: 'Создать новую игру',
     description: 'Создает игру в справочнике с возможностью загрузки обложки',
@@ -51,18 +68,27 @@ export class GamesController {
   @ApiResponse({
     status: 201,
     description: 'Игра создана',
-    type: Game,
+    type: GameDto,
   })
   @ApiResponse({
     status: 422,
+    type: ApiErrorDto,
     description: 'Ошибка валидации данных игры',
   })
   @ApiBody({ type: CreateGameDto })
-  create(
+  async create(
     @Body() createGameDto: CreateGameDto,
     @UploadedFile() cover?: Express.Multer.File,
-  ): Promise<Game> {
-    return this.gamesService.create(createGameDto, cover);
+  ): Promise<GameDto> {
+    const result = await this.createGame.execute(createGameDto, cover);
+    if (result.status === 'success') return result.details;
+    if (result.details.code === 'invalid') {
+      throw new UnprocessableEntityException({
+        message: result.message,
+        violations: result.details.violations,
+      });
+    }
+    throw new InternalServerErrorException('Internal server error');
   }
 
   @Get('stats')
@@ -73,20 +99,9 @@ export class GamesController {
   @ApiResponse({
     status: 200,
     description: 'Статистика игр',
-    schema: {
-      type: 'object',
-      properties: {
-        total: { type: 'number', description: 'Общее количество игр' },
-        thisMonth: { type: 'number', description: 'Игр за текущий месяц' },
-        avgRating: { type: 'number', description: 'Средний рейтинг' },
-      },
-    },
+    type: GameStatsDto,
   })
-  getStats(): Promise<{
-    total: number;
-    thisMonth: number;
-    avgRating: number;
-  }> {
+  getStats(): Promise<GameStatsDto> {
     return this.gamesService.getStats();
   }
 
@@ -98,7 +113,7 @@ export class GamesController {
   @ApiResponse({
     status: 200,
     description: 'Список игр',
-    type: [Game],
+    type: [GameDto],
   })
   @ApiQuery({
     name: 'sortBy',
@@ -122,7 +137,7 @@ export class GamesController {
     @Query('sortBy') sortBy?: string,
     @Query('sortOrder') sortOrder?: 'ASC' | 'DESC',
     @Query('limit') limit?: string,
-  ): Promise<Game[]> {
+  ): Promise<GameDto[]> {
     return this.gamesService.findAll(sortBy, sortOrder, limit);
   }
 
@@ -139,13 +154,14 @@ export class GamesController {
   @ApiResponse({
     status: 200,
     description: 'Информация об игре',
-    type: Game,
+    type: GameDto,
   })
   @ApiResponse({
     status: 404,
+    type: ApiErrorDto,
     description: 'Игра не найдена',
   })
-  async findOne(@Param('id') id: string): Promise<Game> {
+  async findOne(@Param('id') id: string): Promise<GameDto> {
     return this.gamesService.findOne(id);
   }
 
@@ -156,7 +172,7 @@ export class GamesController {
     description: 'Требуются права администратора',
   })
   @UseInterceptors(FileInterceptor('cover'))
-  @ApiConsumes('multipart/form-data')
+  @ApiConsumes('application/json', 'multipart/form-data')
   @ApiOperation({
     summary: 'Обновить игру',
     description: 'Обновляет игру в справочнике с возможностью замены обложки',
@@ -168,23 +184,36 @@ export class GamesController {
   @ApiResponse({
     status: 200,
     description: 'Игра обновлена',
-    type: Game,
+    type: GameDto,
   })
   @ApiResponse({
     status: 404,
+    type: ApiErrorDto,
     description: 'Игра не найдена',
   })
   @ApiResponse({
     status: 422,
+    type: ApiErrorDto,
     description: 'Ошибка валидации данных игры',
   })
   @ApiBody({ type: UpdateGameDto })
-  update(
+  async update(
     @Param('id') id: string,
     @Body() updateGameDto: UpdateGameDto,
     @UploadedFile() cover?: Express.Multer.File,
-  ): Promise<Game> {
-    return this.gamesService.update(id, updateGameDto, cover);
+  ): Promise<GameDto> {
+    const result = await this.updateGame.execute(id, updateGameDto, cover);
+    if (result.status === 'success') return result.details;
+    if (result.details.code === 'game_not_found') {
+      throw new NotFoundException(result.message);
+    }
+    if (result.details.code === 'invalid') {
+      throw new UnprocessableEntityException({
+        message: result.message,
+        violations: result.details.violations,
+      });
+    }
+    throw new InternalServerErrorException('Internal server error');
   }
 
   @Delete(':id')
@@ -207,9 +236,15 @@ export class GamesController {
   })
   @ApiResponse({
     status: 404,
+    type: ApiErrorDto,
     description: 'Игра не найдена',
   })
   async remove(@Param('id') id: string): Promise<void> {
-    return this.gamesService.remove(id);
+    const result = await this.deleteGame.execute(id);
+    if (result.status === 'success') return;
+    if (result.details.code === 'game_not_found') {
+      throw new NotFoundException(result.message);
+    }
+    throw new InternalServerErrorException('Internal server error');
   }
 }

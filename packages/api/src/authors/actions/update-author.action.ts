@@ -1,9 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { FilesService } from '../../files/files.service';
+import { FilesForAuthorsService } from '../../files/files-for-authors.service';
 import type { UploadedFile } from '../../files/files.types';
 import { AuthorsService } from '../authors.service';
-import type { UpdateAuthorResult } from '../authors.types';
+import type { UpdateAuthorIds, UpdateAuthorResult } from '../authors.types';
 import type { UpdateAuthorDto } from '../dto/body/update-author.dto';
 
 @Injectable()
@@ -11,11 +11,11 @@ export class UpdateAuthorAction {
   constructor(
     private readonly db: DataSource,
     private readonly authors: AuthorsService,
-    private readonly files: FilesService,
+    private readonly files: FilesForAuthorsService,
   ) {}
 
   async execute(
-    ids: { readonly ownerId: string; readonly authorId: string },
+    { authorId, ownerId }: UpdateAuthorIds,
     dto: UpdateAuthorDto,
   ): Promise<UpdateAuthorResult> {
     let upload: UploadedFile | null = null;
@@ -23,15 +23,12 @@ export class UpdateAuthorAction {
     let previousPhoto: string | null = null;
     try {
       return await this.db.transaction(async (manager) => {
-        const author = await this.authors.findByIdForUpdate(
-          ids.authorId,
-          manager,
-        );
+        const author = await this.authors.findByIdForUpdate(authorId, manager);
         if (!author) {
           return {
             status: 'error',
             details: { code: 'author_not_found' },
-            message: `Автор с ID ${ids.authorId} не найден`,
+            message: `Автор с ID ${authorId} не найден`,
           };
         }
 
@@ -45,7 +42,7 @@ export class UpdateAuthorAction {
         if (dto.photoId !== undefined) {
           if (dto.photoId !== null) {
             upload = await this.files.take(
-              { ownerId: ids.ownerId, fileId: dto.photoId },
+              { ownerId, fileId: dto.photoId },
               manager,
             );
             if (!upload) {
@@ -61,7 +58,9 @@ export class UpdateAuthorAction {
           author.photo = newPhoto;
         }
 
-        author.updatedAt = new Date();
+        author.updatedAt = new Date(
+          Math.max(Date.now(), author.updatedAt.getTime() + 1),
+        );
         const saved = await this.authors.save(author, manager);
         return {
           status: 'success',
@@ -86,7 +85,9 @@ export class UpdateAuthorAction {
         await this.files.removeFile(upload).catch(() => undefined);
       }
       if (previousPhoto !== null) {
-        await this.authors.removePhoto(previousPhoto).catch(() => undefined);
+        await this.authors
+          .removeUnusedPhoto(previousPhoto)
+          .catch(() => undefined);
       }
     }
   }

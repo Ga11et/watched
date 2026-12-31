@@ -4,7 +4,17 @@ import {
   UnsupportedMediaTypeException,
 } from '@nestjs/common';
 import type { RequestWithUser } from '../auth/auth.types';
-import { UserRole } from '../users/entities/user.entity';
+import { UserRole } from '../users/users.constants';
+
+export const catalogReaderGuard: CanActivate = {
+  canActivate(context) {
+    const { user } = context.switchToHttp().getRequest<RequestWithUser>();
+    if (![UserRole.GUEST, UserRole.USER, UserRole.ADMIN].includes(user.role)) {
+      throw new ForbiddenException('Access denied');
+    }
+    return true;
+  },
+};
 
 export const adminOnlyGuard: CanActivate = {
   canActivate(context) {

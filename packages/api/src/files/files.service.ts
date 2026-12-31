@@ -1,15 +1,9 @@
 import { Injectable, UnprocessableEntityException } from '@nestjs/common';
 import { rm } from 'node:fs/promises';
-import { dirname } from 'node:path';
-import { DataSource, type EntityManager } from 'typeorm';
-import { isUuid } from '../common/utils/uuid.util';
+import { DataSource } from 'typeorm';
 import type { UploadedFileDto } from './dto/response/uploaded-file.dto';
-import {
-  PRIVATE_UPLOADS_DIRECTORY,
-  UPLOAD_LIFETIME_MS,
-} from './files.constants';
+import { UPLOAD_LIFETIME_MS } from './files.constants';
 import { FilesRepository } from './files.repository';
-import type { UploadRef, UploadedFile } from './files.types';
 
 @Injectable()
 export class FilesService {
@@ -40,23 +34,6 @@ export class FilesService {
       await rm(file.path, { force: true });
       throw error;
     }
-  }
-
-  async take(
-    ref: UploadRef,
-    manager: EntityManager,
-  ): Promise<UploadedFile | null> {
-    if (!isUuid(ref.fileId)) return null;
-    const file = await this.files.findByIdForUpdate(ref, manager);
-    if (!file || file.expiresAt.getTime() <= Date.now()) return null;
-
-    await this.files.remove(file.id, manager);
-    return { path: file.path, contentType: file.contentType };
-  }
-
-  async removeFile({ path }: UploadedFile): Promise<void> {
-    if (dirname(path) !== PRIVATE_UPLOADS_DIRECTORY) return;
-    await rm(path, { force: true });
   }
 
   async deleteExpired(): Promise<number> {

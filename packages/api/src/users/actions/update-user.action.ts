@@ -3,9 +3,9 @@ import { DataSource } from 'typeorm';
 import { normalizeUser } from '../users.rules';
 import { UsersService } from '../users.service';
 import type {
+  UpdateUserInput,
   UpdateUserResult,
   UserEditAccess,
-  UserProfile,
 } from '../users.types';
 
 @Injectable()
@@ -18,7 +18,7 @@ export class UpdateUserAction {
   async execute(
     access: UserEditAccess,
     identifier: string,
-    input: Partial<UserProfile>,
+    input: UpdateUserInput,
   ): Promise<UpdateUserResult> {
     try {
       return await this.db.transaction(async (manager) => {

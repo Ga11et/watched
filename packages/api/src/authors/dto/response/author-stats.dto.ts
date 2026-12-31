@@ -6,5 +6,5 @@ export class AuthorStatsDto {
     minimum: 0,
     description: 'Общее количество авторов',
   })
-  total: number;
+  declare total: number;
 }

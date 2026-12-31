@@ -1,9 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { type EntityManager, QueryFailedError, Repository } from 'typeorm';
-import type { BookWriteConflict } from './books.types';
+import { type EntityManager, Repository } from 'typeorm';
+import { violatesForeignKey } from '../common/utils/foreign-key.util';
+import type { BookStats, RemovedBook } from './books.types';
 import type { ListBooksQueryDto } from './dto/query/list-books-query.dto';
-import type { BookStatsDto } from './dto/response/book-stats.dto';
 import { Book } from './entities/book.entity';
 
 @Injectable()
@@ -66,7 +66,7 @@ export class BooksRepository {
       .getMany();
   }
 
-  async getStats(): Promise<BookStatsDto> {
+  async getStats(): Promise<BookStats> {
     const month = "date_trunc('month', CURRENT_TIMESTAMP AT TIME ZONE 'UTC')";
     const counts = await this.books
       .createQueryBuilder('book')
@@ -76,7 +76,7 @@ export class BooksRepository {
           AND book.createdAt < ${month} + INTERVAL '1 month')::integer`,
         'thisMonth',
       )
-      .getRawOne<BookStatsDto>();
+      .getRawOne<BookStats>();
     if (!counts) throw new Error('Не удалось посчитать книги');
     return counts;
   }
@@ -99,11 +99,15 @@ export class BooksRepository {
     });
   }
 
+  isAuthorConflict(error: unknown): boolean {
+    return violatesForeignKey(error, 'book_authors_authorId_fkey');
+  }
+
   async save(
     book: Book,
     authorIds: readonly string[] | undefined,
     manager: EntityManager,
-  ): Promise<Book> {
+  ): Promise<Book | null> {
     const isNew = !book.id;
     const saved = await manager.save(Book, book);
     if (authorIds !== undefined) {
@@ -114,11 +118,18 @@ export class BooksRepository {
         ]);
       }
       if (authorIds.length) {
-        await manager
-          .createQueryBuilder()
-          .relation(Book, 'authors')
-          .of(saved.id)
-          .add(authorIds);
+        try {
+          await manager
+            .createQueryBuilder()
+            .relation(Book, 'authors')
+            .of(saved.id)
+            .add(authorIds);
+        } catch (error: unknown) {
+          if (this.isAuthorConflict(error)) {
+            return null;
+          }
+          throw error;
+        }
       }
     }
     const result = await this.findById(saved.id, manager);
@@ -129,36 +140,21 @@ export class BooksRepository {
   async remove(
     id: string,
     manager: EntityManager,
-  ): Promise<Pick<Book, 'cover'> | null> {
-    // Блокировку, проверку внешних ключей и получение текущей обложки выполняет один DELETE.
-    const [rows] = await manager.query<[Pick<Book, 'cover'>[], number]>(
-      'DELETE FROM "book" WHERE "id" = $1 RETURNING "cover"',
-      [id],
-    );
-    return rows[0] ?? null;
-  }
-
-  // Распознаём только известные ограничения после отката транзакции.
-  getWriteConflict(error: unknown): BookWriteConflict | null {
-    if (
-      !(error instanceof QueryFailedError) ||
-      !('code' in error) ||
-      error.code !== '23503' ||
-      !('constraint' in error)
-    ) {
-      return null;
-    }
-    switch (error.constraint) {
-      case 'book_authors_authorId_fkey':
-        return 'authors_not_found';
-      case 'FK_user_books_book':
-        return 'book_in_use';
-      default:
-        return null;
+  ): Promise<RemovedBook | 'in_use' | null> {
+    // Один DELETE блокирует строку и возвращает актуальную обложку.
+    try {
+      const [rows] = await manager.query<[RemovedBook[], number]>(
+        'DELETE FROM "book" WHERE "id" = $1 RETURNING "cover"',
+        [id],
+      );
+      return rows[0] ?? null;
+    } catch (error: unknown) {
+      if (violatesForeignKey(error, 'FK_user_books_book')) return 'in_use';
+      throw error;
     }
   }
 
-  isCoverUsed(cover: string): Promise<boolean> {
+  isCoverInUse(cover: string): Promise<boolean> {
     return this.books.existsBy({ cover });
   }
 }

@@ -1,5 +1,11 @@
 import type { ActionResult } from '../common/action.types';
+import type { DirectorForMovie } from '../directors/directors.types';
 import type { MovieDto } from './dto/response/movie.dto';
+
+export interface MovieStats {
+  readonly total: number;
+  readonly thisMonth: number;
+}
 
 export interface UpdateMovieIds {
   readonly ownerId: string;
@@ -40,12 +46,5 @@ export interface MovieForList {
   readonly poster: string | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
-  readonly directors: readonly {
-    readonly id: string;
-    readonly fullName: string;
-    readonly photo: string | null;
-    readonly comment: string | null;
-    readonly createdAt: Date;
-    readonly updatedAt: Date;
-  }[];
+  readonly directors: readonly DirectorForMovie[];
 }

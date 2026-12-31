@@ -34,7 +34,11 @@ import { ApiErrorDto } from '../common/dto/response/api-error.dto';
 import { CreateDeveloperAction } from './actions/create-developer.action';
 import { DeleteDeveloperAction } from './actions/delete-developer.action';
 import { UpdateDeveloperAction } from './actions/update-developer.action';
-import { adminOnlyGuard, jsonOnlyGuard } from './developers.guards';
+import {
+  adminOnlyGuard,
+  catalogReaderGuard,
+  jsonOnlyGuard,
+} from './developers.guards';
 import { DevelopersService } from './developers.service';
 import { CreateDeveloperDto } from './dto/body/create-developer.dto';
 import { UpdateDeveloperDto } from './dto/body/update-developer.dto';
@@ -46,6 +50,10 @@ import { DeveloperStatsDto } from './dto/response/developer-stats.dto';
 
 @ApiTags('developers')
 @ApiBearerSession()
+@ApiForbiddenResponse({
+  type: ApiErrorDto,
+  description: 'Роль не позволяет выполнить операцию',
+})
 @ApiInternalServerErrorResponse({
   type: ApiErrorDto,
   description: 'Ошибка сервера',
@@ -60,6 +68,7 @@ export class DevelopersController {
   ) {}
 
   @Get()
+  @UseGuards(catalogReaderGuard)
   @ApiOperation({
     summary: 'Получить список разработчиков или найти по названию',
     description: 'Доступно GUEST, USER и ADMIN.',
@@ -74,6 +83,7 @@ export class DevelopersController {
   }
 
   @Get('stats')
+  @UseGuards(catalogReaderGuard)
   @ApiOperation({
     summary: 'Получить статистику разработчиков',
     description: 'Доступно GUEST, USER и ADMIN.',
@@ -84,6 +94,7 @@ export class DevelopersController {
   }
 
   @Get(':id')
+  @UseGuards(catalogReaderGuard)
   @ApiOperation({
     summary: 'Получить разработчика и его игры по ID',
     description: 'Доступно GUEST, USER и ADMIN.',
@@ -108,10 +119,6 @@ export class DevelopersController {
     type: ApiErrorDto,
     description: 'Некорректное тело запроса',
   })
-  @ApiForbiddenResponse({
-    type: ApiErrorDto,
-    description: 'Требуются права администратора',
-  })
   @ApiUnsupportedMediaTypeResponse({
     type: ApiErrorDto,
     description: 'Ожидается application/json',
@@ -125,14 +132,16 @@ export class DevelopersController {
     @Body() dto: CreateDeveloperDto,
   ): Promise<DeveloperDetailsDto> {
     const result = await this.createDeveloper.execute(request.user.id, dto);
-    if (result.status !== 'error') return result.details;
+    if (result.status === 'success') return result.details;
 
-    if (result.details.code === 'photo_unavailable') {
-      throw new UnprocessableEntityException({
-        violations: { photoId: result.message },
-      });
+    switch (result.details.code) {
+      case 'photo_unavailable':
+        throw new UnprocessableEntityException({
+          violations: { photoId: result.message },
+        });
+      case 'internal_error':
+        throw new InternalServerErrorException('Internal server error');
     }
-    throw new InternalServerErrorException('Internal server error');
   }
 
   @Patch(':id')
@@ -146,10 +155,6 @@ export class DevelopersController {
   @ApiBadRequestResponse({
     type: ApiErrorDto,
     description: 'Некорректное тело запроса',
-  })
-  @ApiForbiddenResponse({
-    type: ApiErrorDto,
-    description: 'Требуются права администратора',
   })
   @ApiNotFoundResponse({
     type: ApiErrorDto,
@@ -172,17 +177,18 @@ export class DevelopersController {
       { ownerId: request.user.id, developerId: id },
       dto,
     );
-    if (result.status !== 'error') return result.details;
+    if (result.status === 'success') return result.details;
 
-    if (result.details.code === 'developer_not_found') {
-      throw new NotFoundException(result.message);
+    switch (result.details.code) {
+      case 'developer_not_found':
+        throw new NotFoundException(result.message);
+      case 'photo_unavailable':
+        throw new UnprocessableEntityException({
+          violations: { photoId: result.message },
+        });
+      case 'internal_error':
+        throw new InternalServerErrorException('Internal server error');
     }
-    if (result.details.code === 'photo_unavailable') {
-      throw new UnprocessableEntityException({
-        violations: { photoId: result.message },
-      });
-    }
-    throw new InternalServerErrorException('Internal server error');
   }
 
   @Delete(':id')
@@ -193,21 +199,19 @@ export class DevelopersController {
     description: 'Только ADMIN. Связанные игры сохраняются.',
   })
   @ApiNoContentResponse({ description: 'Разработчик удалён' })
-  @ApiForbiddenResponse({
-    type: ApiErrorDto,
-    description: 'Требуются права администратора',
-  })
   @ApiNotFoundResponse({
     type: ApiErrorDto,
     description: 'Разработчик не найден',
   })
   async remove(@Param() { id }: DeveloperIdParamsDto): Promise<void> {
     const result = await this.deleteDeveloper.execute(id);
-    if (result.status === 'error') {
-      if (result.details.code === 'developer_not_found') {
+    if (result.status === 'success') return;
+
+    switch (result.details.code) {
+      case 'developer_not_found':
         throw new NotFoundException(result.message);
-      }
-      throw new InternalServerErrorException('Internal server error');
+      case 'internal_error':
+        throw new InternalServerErrorException('Internal server error');
     }
   }
 }

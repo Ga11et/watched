@@ -2,26 +2,26 @@ import { ApiProperty } from '@nestjs/swagger';
 
 export class UserListBookDto {
   @ApiProperty({ format: 'uuid' })
-  id: string;
+  declare id: string;
 
   @ApiProperty({ type: String })
-  title: string;
+  declare title: string;
 
   @ApiProperty({ type: String, nullable: true })
-  genre: string | null;
+  declare genre: string | null;
 
   @ApiProperty({ type: 'integer', nullable: true })
-  pageCount: number | null;
+  declare pageCount: number | null;
 
   @ApiProperty({ type: 'integer', nullable: true })
-  publishYear: number | null;
+  declare publishYear: number | null;
 
   @ApiProperty({ type: String, nullable: true })
-  cover: string | null;
+  declare cover: string | null;
 
   @ApiProperty({ format: 'date-time' })
-  createdAt: string;
+  declare createdAt: string;
 
   @ApiProperty({ format: 'date-time' })
-  updatedAt: string;
+  declare updatedAt: string;
 }

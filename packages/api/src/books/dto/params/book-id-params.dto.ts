@@ -4,5 +4,5 @@ import { IsString } from 'class-validator';
 export class BookIdParamsDto {
   @ApiProperty({ description: 'ID книги', format: 'uuid' })
   @IsString()
-  id: string;
+  declare readonly id: string;
 }

@@ -11,23 +11,23 @@ import { Game } from '../../games/entities/game.entity';
 @Entity()
 export class Publisher {
   @PrimaryGeneratedColumn('uuid')
-  id: string;
+  declare id: string;
 
   @Column()
-  fullName: string;
+  declare fullName: string;
 
   @Column({ nullable: true, type: 'text' })
-  photo: string | null;
+  declare photo: string | null;
 
   @Column({ nullable: true, type: 'text' })
-  comment: string | null;
+  declare comment: string | null;
 
   @CreateDateColumn()
-  createdAt: Date;
+  declare createdAt: Date;
 
   @UpdateDateColumn()
-  updatedAt: Date;
+  declare updatedAt: Date;
 
   @ManyToMany(() => Game, (game) => game.publishers)
-  games?: Game[];
+  declare games?: Game[];
 }

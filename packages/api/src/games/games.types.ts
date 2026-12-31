@@ -1,3 +1,51 @@
+import type { ActionResult } from '../common/action.types';
+import type { QueryResult } from '../common/query.types';
+import type { GameDto } from './dto/response/game.dto';
+
+export interface GameCompanies {
+  readonly developerIds?: readonly string[];
+  readonly publisherIds?: readonly string[];
+}
+
+interface InvalidGameFields {
+  readonly code: 'invalid';
+  readonly violations: Readonly<Record<string, string>>;
+}
+
+interface InternalError {
+  readonly code: 'internal_error';
+}
+
+interface GameNotFound {
+  readonly code: 'game_not_found';
+}
+
+export type CheckGameCompaniesResult = QueryResult<
+  readonly [],
+  InvalidGameFields | InternalError
+>;
+
+export type CreateGameResult = Exclude<
+  ActionResult<GameDto, InvalidGameFields | InternalError>,
+  { status: 'skip' }
+>;
+
+export type UpdateGameResult = Exclude<
+  ActionResult<GameDto, InvalidGameFields | GameNotFound | InternalError>,
+  { status: 'skip' }
+>;
+
+export type DeleteGameResult = Exclude<
+  ActionResult<readonly [], GameNotFound | InternalError>,
+  { status: 'skip' }
+>;
+
+export interface GameStats {
+  readonly total: number;
+  readonly thisMonth: number;
+  readonly avgRating: number;
+}
+
 export interface GameForPublisher {
   readonly id: string;
   readonly title: string;

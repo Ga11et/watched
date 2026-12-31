@@ -45,7 +45,8 @@ import type {
   CreateUserMovieResult,
   UpdateUserMovieResult,
 } from './user-lists.types';
-import { UserBook } from './entities/user-book.entity';
+import { CurrentUserBookDto } from './dto/response/current-user-book.dto';
+import { UserBookEntryDto } from './dto/response/user-book-entry.dto';
 import { UserMovieDto } from './dto/response/user-movie.dto';
 import { UserBookDto } from './dto/response/user-book.dto';
 import { UserGameDto } from './dto/response/user-game.dto';
@@ -96,8 +97,10 @@ export class UserListsController {
   @Get('user-books')
   @UseGuards(userOrAdminGuard)
   @ApiOperation({ summary: 'Получить книги текущего пользователя' })
-  @ApiResponse({ status: 200, type: [UserBook] })
-  getCurrentUserBooks(@Req() request: RequestWithUser) {
+  @ApiResponse({ status: 200, type: [CurrentUserBookDto] })
+  getCurrentUserBooks(
+    @Req() request: RequestWithUser,
+  ): Promise<CurrentUserBookDto[]> {
     const user = request.user;
     return this.userListsService.getCurrentUserBooks(user.id);
   }
@@ -136,11 +139,11 @@ export class UserListsController {
   @UseGuards(userOrAdminGuard)
   @ApiOperation({ summary: 'Получить книгу текущего пользователя по GUID' })
   @ApiParam({ name: 'id', format: 'uuid' })
-  @ApiResponse({ status: 200, type: UserBook })
+  @ApiResponse({ status: 200, type: CurrentUserBookDto })
   getCurrentUserBook(
     @Param('id', resourceIdPipe) id: string,
     @Req() request: RequestWithUser,
-  ) {
+  ): Promise<CurrentUserBookDto> {
     const user = request.user;
     return this.userListsService.getCurrentUserBook(user.id, id);
   }
@@ -150,12 +153,12 @@ export class UserListsController {
   @UseGuards(userOrAdminGuard)
   @ApiOperation({ summary: 'Добавить книгу в список текущего пользователя' })
   @ApiBody({ type: CreateUserBookDto })
-  @ApiResponse({ status: 201, type: UserBook })
+  @ApiResponse({ status: 201, type: CurrentUserBookDto })
   createCurrentUserBook(
     @Req() request: RequestWithUser,
     @Body() dto: CreateUserBookDto,
     @UploadedFile() cover?: Express.Multer.File,
-  ) {
+  ): Promise<CurrentUserBookDto> {
     return this.userListsService.createCurrentUserBook(
       request.user,
       dto,
@@ -168,12 +171,12 @@ export class UserListsController {
   @ApiOperation({ summary: 'Обновить запись книги в списке пользователя' })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiBody({ type: UpdateUserBookDto })
-  @ApiResponse({ status: 200, type: UserBook })
+  @ApiResponse({ status: 200, type: UserBookEntryDto })
   updateCurrentUserBook(
     @Param('id', resourceIdPipe) id: string,
     @Req() request: RequestWithUser,
     @Body() dto: UpdateUserBookDto,
-  ) {
+  ): Promise<UserBookEntryDto> {
     return this.userListsService.updateCurrentUserBook(id, request.user, dto);
   }
 

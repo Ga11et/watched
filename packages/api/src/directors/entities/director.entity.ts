@@ -4,23 +4,23 @@ import { Movie } from '../../movies/entities/movie.entity';
 @Entity()
 export class Director {
   @PrimaryGeneratedColumn('uuid')
-  id: string;
+  declare id: string;
 
   @Column()
-  fullName: string;
+  declare fullName: string;
 
   @Column({ nullable: true, type: 'text' })
-  photo: string | null;
+  declare photo: string | null;
 
   @Column({ nullable: true, type: 'text' })
-  comment: string | null;
+  declare comment: string | null;
 
   @Column({ type: 'timestamp', default: () => 'CURRENT_TIMESTAMP' })
-  createdAt: Date;
+  declare createdAt: Date;
 
   @Column({ type: 'timestamp', default: () => 'CURRENT_TIMESTAMP' })
-  updatedAt: Date;
+  declare updatedAt: Date;
 
   @ManyToMany(() => Movie, (movie) => movie.directors)
-  moviesManyToMany?: Movie[];
+  declare movies?: Movie[];
 }

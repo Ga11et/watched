@@ -51,6 +51,10 @@ import { MovieStatsDto } from './dto/response/movie-stats.dto';
 
 @ApiTags('movies')
 @ApiBearerSession()
+@ApiForbiddenResponse({
+  type: ApiErrorDto,
+  description: 'Роль не позволяет выполнить операцию',
+})
 @ApiInternalServerErrorResponse({
   type: ApiErrorDto,
   description: 'Ошибка сервера',
@@ -66,10 +70,6 @@ export class MoviesController {
 
   @Get()
   @UseGuards(catalogReaderGuard)
-  @ApiForbiddenResponse({
-    type: ApiErrorDto,
-    description: 'Доступ к каталогу запрещён',
-  })
   @ApiOperation({
     summary: 'Получить фильмы с поиском по названию и фильтром по режиссёру',
     description: 'Доступно GUEST, USER и ADMIN.',
@@ -85,10 +85,6 @@ export class MoviesController {
 
   @Get('stats')
   @UseGuards(catalogReaderGuard)
-  @ApiForbiddenResponse({
-    type: ApiErrorDto,
-    description: 'Доступ к каталогу запрещён',
-  })
   @ApiOperation({
     summary: 'Получить статистику фильмов',
     description: 'Доступно GUEST, USER и ADMIN.',
@@ -100,10 +96,6 @@ export class MoviesController {
 
   @Get(':id')
   @UseGuards(catalogReaderGuard)
-  @ApiForbiddenResponse({
-    type: ApiErrorDto,
-    description: 'Доступ к каталогу запрещён',
-  })
   @ApiOperation({
     summary: 'Получить фильм по ID',
     description: 'Доступно GUEST, USER и ADMIN.',
@@ -126,10 +118,6 @@ export class MoviesController {
     type: ApiErrorDto,
     description: 'Некорректное тело запроса',
   })
-  @ApiForbiddenResponse({
-    type: ApiErrorDto,
-    description: 'Требуются права администратора',
-  })
   @ApiUnsupportedMediaTypeResponse({
     type: ApiErrorDto,
     description: 'Ожидается application/json',
@@ -143,20 +131,21 @@ export class MoviesController {
     @Body() dto: CreateMovieDto,
   ): Promise<MovieDto> {
     const result = await this.createMovie.execute(request.user.id, dto);
-    if (result.status !== 'error') return result.details;
+    if (result.status === 'success') return result.details;
 
-    if (result.details.code === 'directors_not_found') {
-      throw new UnprocessableEntityException({
-        message: 'Произошла ошибка при обработке режиссёров фильма',
-        violations: { directorIds: result.message },
-      });
+    switch (result.details.code) {
+      case 'directors_not_found':
+        throw new UnprocessableEntityException({
+          message: 'Произошла ошибка при обработке режиссёров фильма',
+          violations: { directorIds: result.message },
+        });
+      case 'poster_unavailable':
+        throw new UnprocessableEntityException({
+          violations: { posterId: result.message },
+        });
+      case 'internal_error':
+        throw new InternalServerErrorException('Internal server error');
     }
-    if (result.details.code === 'poster_unavailable') {
-      throw new UnprocessableEntityException({
-        violations: { posterId: result.message },
-      });
-    }
-    throw new InternalServerErrorException('Internal server error');
   }
 
   @Patch(':id')
@@ -170,10 +159,6 @@ export class MoviesController {
   @ApiBadRequestResponse({
     type: ApiErrorDto,
     description: 'Некорректное тело запроса',
-  })
-  @ApiForbiddenResponse({
-    type: ApiErrorDto,
-    description: 'Требуются права администратора',
   })
   @ApiNotFoundResponse({ type: ApiErrorDto, description: 'Фильм не найден' })
   @ApiUnsupportedMediaTypeResponse({
@@ -193,23 +178,23 @@ export class MoviesController {
       { ownerId: request.user.id, movieId: id },
       dto,
     );
-    if (result.status !== 'error') return result.details;
+    if (result.status === 'success') return result.details;
 
-    if (result.details.code === 'movie_not_found') {
-      throw new NotFoundException(result.message);
+    switch (result.details.code) {
+      case 'movie_not_found':
+        throw new NotFoundException(result.message);
+      case 'directors_not_found':
+        throw new UnprocessableEntityException({
+          message: 'Произошла ошибка при обработке режиссёров фильма',
+          violations: { directorIds: result.message },
+        });
+      case 'poster_unavailable':
+        throw new UnprocessableEntityException({
+          violations: { posterId: result.message },
+        });
+      case 'internal_error':
+        throw new InternalServerErrorException('Internal server error');
     }
-    if (result.details.code === 'directors_not_found') {
-      throw new UnprocessableEntityException({
-        message: 'Произошла ошибка при обработке режиссёров фильма',
-        violations: { directorIds: result.message },
-      });
-    }
-    if (result.details.code === 'poster_unavailable') {
-      throw new UnprocessableEntityException({
-        violations: { posterId: result.message },
-      });
-    }
-    throw new InternalServerErrorException('Internal server error');
   }
 
   @Delete(':id')
@@ -221,10 +206,6 @@ export class MoviesController {
       'Только ADMIN. Режиссёры сохраняются. Любая запись в личном списке, включая список неактивного владельца, блокирует удаление.',
   })
   @ApiNoContentResponse({ description: 'Фильм удалён' })
-  @ApiForbiddenResponse({
-    type: ApiErrorDto,
-    description: 'Требуются права администратора',
-  })
   @ApiNotFoundResponse({ type: ApiErrorDto, description: 'Фильм не найден' })
   @ApiConflictResponse({
     type: ApiErrorDto,
@@ -232,14 +213,15 @@ export class MoviesController {
   })
   async remove(@Param() { id }: MovieIdParamsDto): Promise<void> {
     const result = await this.deleteMovie.execute(id);
-    if (result.status === 'error') {
-      if (result.details.code === 'movie_not_found') {
+    if (result.status === 'success') return;
+
+    switch (result.details.code) {
+      case 'movie_not_found':
         throw new NotFoundException(result.message);
-      }
-      if (result.details.code === 'movie_in_use') {
+      case 'movie_in_use':
         throw new ConflictException(result.message);
-      }
-      throw new InternalServerErrorException('Internal server error');
+      case 'internal_error':
+        throw new InternalServerErrorException('Internal server error');
     }
   }
 }

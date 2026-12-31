@@ -22,7 +22,7 @@ export class ListDirectorsQueryDto {
   @ValidateIf((dto: ListDirectorsQueryDto) => dto.search !== undefined)
   @Matches(/\S/, { message: 'Строка поиска не может быть пустой' })
   @IsString()
-  search?: string;
+  declare readonly search?: string;
 
   @ApiPropertyOptional({
     description:
@@ -32,7 +32,7 @@ export class ListDirectorsQueryDto {
   })
   @ValidateIf((dto: ListDirectorsQueryDto) => dto.sortBy !== undefined)
   @IsIn(sortFields)
-  sortBy?: (typeof sortFields)[number];
+  declare readonly sortBy?: (typeof sortFields)[number];
 
   @ApiPropertyOptional({
     description: 'Направление сортировки',
@@ -41,7 +41,7 @@ export class ListDirectorsQueryDto {
   })
   @ValidateIf((dto: ListDirectorsQueryDto) => dto.sortOrder !== undefined)
   @IsIn(sortOrders)
-  sortOrder?: (typeof sortOrders)[number];
+  declare readonly sortOrder?: (typeof sortOrders)[number];
 
   @ApiPropertyOptional({
     description:
@@ -58,5 +58,5 @@ export class ListDirectorsQueryDto {
   @Max(Number.MAX_SAFE_INTEGER)
   @Min(1)
   @IsInt()
-  limit?: number;
+  declare readonly limit?: number;
 }

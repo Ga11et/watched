@@ -2,20 +2,20 @@ import { ApiProperty } from '@nestjs/swagger';
 
 export class BookAuthorDto {
   @ApiProperty({ format: 'uuid' })
-  id: string;
+  declare id: string;
 
   @ApiProperty({ example: 'Лев Толстой' })
-  fullName: string;
+  declare fullName: string;
 
   @ApiProperty({ type: String, nullable: true })
-  photo: string | null;
+  declare photo: string | null;
 
   @ApiProperty({ type: String, nullable: true })
-  comment: string | null;
+  declare comment: string | null;
 
   @ApiProperty({ format: 'date-time' })
-  createdAt: string;
+  declare createdAt: string;
 
   @ApiProperty({ format: 'date-time' })
-  updatedAt: string;
+  declare updatedAt: string;
 }

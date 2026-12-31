@@ -1,12 +1,13 @@
 import type { OpenAPIObject } from '@nestjs/swagger';
 import { randomUUID } from 'node:crypto';
-import { access, readdir, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import request from 'supertest';
 import { Developer } from '../../src/developers/entities/developer.entity';
 import { Game } from '../../src/games/entities/game.entity';
 import { MediaFile } from '../../src/files/entities/media-file.entity';
 import { Publisher } from '../../src/publishers/entities/publisher.entity';
-import { User, UserRole } from '../../src/users/entities/user.entity';
+import { User } from '../../src/users/entities/user.entity';
+import { UserRole } from '../../src/users/users.constants';
 import {
   type Actor,
   type Actors,
@@ -248,7 +249,19 @@ describe('PublishersController (e2e)', () => {
     ...row,
     original: publisher(`Invalid edit ${index}`, { comment: 'Исходный' }),
   }));
+  const sharedPhotos = ['замена', 'снятие', 'удаление карточки'].map(
+    (operation, index) => {
+      const photo = `/uploads/publishers/${randomUUID()}.png`;
+      return {
+        operation,
+        photo,
+        first: publisher(`Legacy ${index} A`, { photo }),
+        second: publisher(`Legacy ${index} B`, { photo }),
+      };
+    },
+  );
   const catalog = [
+    ...sharedPhotos.flatMap(({ first, second }) => [first, second]),
     aurora,
     cdProjekt,
     projektBlue,
@@ -427,6 +440,7 @@ describe('PublishersController (e2e)', () => {
 
   describe('OpenAPI издателей', () => {
     let document: OpenAPIObject;
+    const uuidV4Pattern: unknown = expect.stringContaining('-4[0-9a-fA-F]');
     const publisherRef = { $ref: '#/components/schemas/PublisherDto' };
     const detailsRef = { $ref: '#/components/schemas/PublisherDetailsDto' };
     const statsRef = { $ref: '#/components/schemas/PublisherStatsDto' };
@@ -486,6 +500,7 @@ describe('PublishersController (e2e)', () => {
           },
         });
         const schema = document.components?.schemas?.[dto];
+        expect(schema).toHaveProperty('additionalProperties', false);
         if (method === 'post') {
           expect(schema).toHaveProperty('required', ['fullName']);
         } else {
@@ -495,7 +510,12 @@ describe('PublishersController (e2e)', () => {
           properties: {
             fullName: { type: 'string', pattern: '\\S' },
             comment: { type: 'string', nullable: true },
-            photoId: { type: 'string', format: 'uuid', nullable: true },
+            photoId: {
+              type: 'string',
+              format: 'uuid',
+              nullable: true,
+              pattern: uuidV4Pattern,
+            },
           },
         });
         expect(schema).not.toHaveProperty('properties.fullName.nullable', true);
@@ -511,21 +531,21 @@ describe('PublishersController (e2e)', () => {
         path: '/publishers',
         status: 200,
         schema: { type: 'array', items: publisherRef },
-        errors: [422],
+        errors: [403, 422],
       },
       {
         method: 'get',
         path: '/publishers/stats',
         status: 200,
         schema: statsRef,
-        errors: [],
+        errors: [403],
       },
       {
         method: 'get',
         path: '/publishers/{id}',
         status: 200,
         schema: detailsRef,
-        errors: [404],
+        errors: [403, 404],
       },
       {
         method: 'post',
@@ -620,6 +640,7 @@ describe('PublishersController (e2e)', () => {
       );
       expect(schemas?.PublisherDetailsDto).toHaveProperty('properties.games', {
         type: 'array',
+        description: 'Игры издателя по возрастанию ID',
         items: { $ref: '#/components/schemas/PublisherGameDto' },
       });
     });
@@ -1550,6 +1571,38 @@ describe('PublishersController (e2e)', () => {
         .expect(404, notFound(MISSING_ID));
     });
   });
+
+  it.each(sharedPhotos)(
+    'сохраняет общий файл до снятия последней привязки ($operation)',
+    async ({ operation, photo, first, second }) => {
+      await mkdir('uploads/publishers', { recursive: true });
+      await writeFile(photo.slice(1), PNG_IMAGE);
+      try {
+        await request(api.server).get(photo).expect(200, PNG_IMAGE);
+        if (operation === 'удаление карточки') {
+          await request(api.server)
+            .delete(`/publishers/${first.id}`)
+            .auth(actors.admin.token, { type: 'bearer' })
+            .expect(204);
+        } else {
+          const photoId = operation === 'замена' ? await uploadPhoto() : null;
+          await editPublisher(first.id).send({ photoId }).expect(200);
+        }
+
+        const remaining = await readPublisher(second.id).expect(200);
+        expect(remaining.body).toHaveProperty('photo', photo);
+        await request(api.server).get(photo).expect(200, PNG_IMAGE);
+        await editPublisher(second.id).send({ photoId: null }).expect(200);
+        await request(api.server).get(photo).expect(404);
+      } finally {
+        if (operation === 'замена') {
+          await editPublisher(first.id).send({ photoId: null });
+        }
+        await savePublishers(first, second);
+        await rm(photo.slice(1), { force: true });
+      }
+    },
+  );
 
   describe('DELETE /publishers/:id', () => {
     it('при отказе БД на COMMIT сохраняет издателя и его логотип', async () => {

@@ -6,7 +6,8 @@ import { Director } from '../../src/directors/entities/director.entity';
 import { MediaFile } from '../../src/files/entities/media-file.entity';
 import { Movie } from '../../src/movies/entities/movie.entity';
 import { UserMovie } from '../../src/user-lists/entities/user-movie.entity';
-import { User, UserRole } from '../../src/users/entities/user.entity';
+import { User } from '../../src/users/entities/user.entity';
+import { UserRole } from '../../src/users/users.constants';
 import {
   type Actor,
   type Actors,
@@ -381,6 +382,7 @@ describe('MoviesController (e2e)', () => {
 
   describe('OpenAPI Movies', () => {
     let document: OpenAPIObject;
+    const uuidV4Pattern: unknown = expect.stringContaining('-4[0-9a-fA-F]');
     const movieRef = { $ref: '#/components/schemas/Movie' };
     const statsRef = { $ref: '#/components/schemas/MovieStatsDto' };
     const errorRef = { $ref: '#/components/schemas/ApiErrorDto' };
@@ -402,7 +404,7 @@ describe('MoviesController (e2e)', () => {
           name: 'directorId',
           in: 'query',
           required: false,
-          schema: { type: 'string', format: 'uuid' },
+          schema: { type: 'string', format: 'uuid', pattern: uuidV4Pattern },
         },
         {
           name: 'sortBy',
@@ -465,11 +467,20 @@ describe('MoviesController (e2e)', () => {
               minimum: -2147483648,
               maximum: 2147483647,
             },
-            posterId: { type: 'string', format: 'uuid', nullable: true },
+            posterId: {
+              type: 'string',
+              format: 'uuid',
+              nullable: true,
+              pattern: uuidV4Pattern,
+            },
             directorIds: {
               type: 'array',
               uniqueItems: true,
-              items: { type: 'string', format: 'uuid' },
+              items: {
+                type: 'string',
+                format: 'uuid',
+                pattern: uuidV4Pattern,
+              },
             },
           },
         });
@@ -1092,22 +1103,36 @@ describe('MoviesController (e2e)', () => {
       },
     );
 
-    it('сохраняет загрузку при неверных связях и позволяет исправить запрос', async () => {
-      const posterId = await upload();
-      const before = await readdir('uploads/movies');
-      await post()
-        .send({ title, directorIds: [ethan.id, MISSING_ID], posterId })
-        .expect(422, directorsMissing);
-      expect(await readdir('uploads/movies')).toEqual(before);
-      await get('/movies').query({ search: title }).expect(200, []);
-      const retried = await post()
-        .send({ title, directorIds: [ethan.id], posterId })
-        .expect(201);
-      await expectCreated(retried, {
-        directors: [directorBody(ethan)],
-        poster: poster(retried.body),
-      });
-    });
+    it.each(['INSERT', 'COMMIT'])(
+      'сохраняет загрузку при проверке режиссёров на %s и позволяет исправить запрос',
+      async (stage) => {
+        const posterId = await upload();
+        const before = await readdir('uploads/movies');
+        if (stage === 'COMMIT') {
+          await api.db.query(`ALTER TABLE "movie_directors" ALTER CONSTRAINT
+            "movie_directors_directorId_fkey" DEFERRABLE INITIALLY DEFERRED`);
+        }
+        try {
+          await post()
+            .send({ title, directorIds: [ethan.id, MISSING_ID], posterId })
+            .expect(422, directorsMissing);
+        } finally {
+          if (stage === 'COMMIT') {
+            await api.db.query(`ALTER TABLE "movie_directors" ALTER CONSTRAINT
+              "movie_directors_directorId_fkey" NOT DEFERRABLE`);
+          }
+        }
+        expect(await readdir('uploads/movies')).toEqual(before);
+        await get('/movies').query({ search: title }).expect(200, []);
+        const retried = await post()
+          .send({ title, directorIds: [ethan.id], posterId })
+          .expect(201);
+        await expectCreated(retried, {
+          directors: [directorBody(ethan)],
+          poster: poster(retried.body),
+        });
+      },
+    );
 
     it('при одновременном создании двух фильмов привязывает загрузку ровно один раз', async () => {
       const posterId = await upload();

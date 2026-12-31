@@ -6,5 +6,5 @@ export class PublisherStatsDto {
     minimum: 0,
     description: 'Общее количество издателей',
   })
-  total: number;
+  declare total: number;
 }

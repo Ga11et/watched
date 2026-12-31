@@ -6,6 +6,7 @@ import { User } from './entities/user.entity';
 import type {
   ActiveActor,
   ListOwnerLookup,
+  NewUserRecord,
   StoredUser,
   TakenIdentifiers,
   UserChanges,
@@ -158,13 +159,7 @@ export class UsersRepository {
     }
   }
 
-  create(
-    user: Pick<
-      User,
-      'name' | 'username' | 'email' | 'role' | 'isActive' | 'passwordHash'
-    >,
-    manager: EntityManager,
-  ): Promise<StoredUser> {
+  create(user: NewUserRecord, manager: EntityManager): Promise<StoredUser> {
     const users = manager.getRepository(User);
     return users.save(users.create(user));
   }

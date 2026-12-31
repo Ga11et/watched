@@ -30,6 +30,10 @@ export class DirectorsRepository {
       .getMany();
   }
 
+  isPhotoInUse(photo: string): Promise<boolean> {
+    return this.directors.existsBy({ photo });
+  }
+
   count(): Promise<number> {
     return this.directors.count();
   }

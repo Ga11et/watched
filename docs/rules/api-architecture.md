@@ -192,7 +192,9 @@ actions. Общие проверки и сохранение профиля ос
 `toMovieDto(movie: Movie): MovieDto` собирает карточку фильма. Для списка
 [`MoviesService`](../../packages/api/src/movies/movies.service.ts) вызывает `movies.map(toMovieDto)`.
 Для фильма в личной записи `toUserListMovieDto` возвращает `UserListMovieDto`.
-Обе функции используют локальную функцию `movieDirectors` для вложенных режиссёров.
+Обе функции используют локальную функцию `movieDirectors`. Она проверяет загрузку
+связи и упорядочивает массив по ID. Поля каждого элемента определяет
+[`toMovieDirectorDto`](../../packages/api/src/directors/directors.mapper.ts) в `directors`.
 
 ## Сессия и middleware
 
@@ -301,6 +303,11 @@ entity, HTTP DTO, запросы TypeORM и сырые ошибки драйве
 - В `users` сервис
   [`UsersForUserListsService`](../../packages/api/src/users/users-for-user-lists.service.ts)
   проверяет видимость владельца при чтении личных списков.
+- В `files` сервисы для каталогов, например
+  [`FilesForAuthorsService`](../../packages/api/src/files/files-for-authors.service.ts),
+  предоставляют только получение загрузки в транзакции и удаление оригинала после коммита.
+  Общая реализация находится в [`FileAttachmentsService`](../../packages/api/src/files/file-attachments.service.ts).
+  Ссылки на прежнее изображение проверяет владелец карточки после коммита.
 
 Избегайте встречных импортов. Например, для подсчёта и удаления записей выделен
 `UserListsForUsersModule` без зависимости от `UsersModule`. Направление импортов

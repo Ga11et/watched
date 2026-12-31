@@ -3,6 +3,7 @@ import type {
   CreateUserInput,
   StoredUser,
   TakenIdentifiers,
+  UpdateUserInput,
   UserProfile,
 } from './users.types';
 
@@ -14,9 +15,7 @@ export function newUserProfile(input: CreateUserInput): UserProfile {
   };
 }
 
-export function normalizeUser(
-  fields: Partial<UserProfile>,
-): Partial<UserProfile> {
+export function normalizeUser(fields: UpdateUserInput): UpdateUserInput {
   const { name, username, email } = fields;
   return {
     ...(name !== undefined && { name: name.trim() }),

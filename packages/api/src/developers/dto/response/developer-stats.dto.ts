@@ -6,5 +6,5 @@ export class DeveloperStatsDto {
     minimum: 0,
     description: 'Общее количество разработчиков',
   })
-  total: number;
+  declare total: number;
 }

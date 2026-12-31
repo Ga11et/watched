@@ -37,7 +37,9 @@ export class DeleteAuthorAction {
       };
     } finally {
       if (photoToRemove !== null) {
-        await this.authors.removePhoto(photoToRemove).catch(() => undefined);
+        await this.authors
+          .removeUnusedPhoto(photoToRemove)
+          .catch(() => undefined);
       }
     }
   }

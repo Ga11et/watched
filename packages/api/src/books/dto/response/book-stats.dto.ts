@@ -6,12 +6,12 @@ export class BookStatsDto {
     minimum: 0,
     description: 'Общее количество книг',
   })
-  total: number;
+  declare total: number;
 
   @ApiProperty({
     type: 'integer',
     minimum: 0,
     description: 'Книги, добавленные в текущем месяце по createdAt в UTC',
   })
-  thisMonth: number;
+  declare thisMonth: number;
 }

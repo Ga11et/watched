@@ -10,22 +10,22 @@ import { Author } from '../../authors/entities/author.entity';
 @Entity()
 export class Book {
   @PrimaryGeneratedColumn('uuid')
-  id: string;
+  declare id: string;
 
   @Column()
-  title: string;
+  declare title: string;
 
   @Column({ nullable: true, type: 'text' })
-  genre: string | null;
+  declare genre: string | null;
 
   @Column({ nullable: true, type: 'int' })
-  pageCount: number | null;
+  declare pageCount: number | null;
 
   @Column({ nullable: true, type: 'int' })
-  publishYear: number | null;
+  declare publishYear: number | null;
 
   @Column({ nullable: true, type: 'text' })
-  cover: string | null;
+  declare cover: string | null;
 
   @ManyToMany(() => Author, (author: Author) => author.books)
   @JoinTable({
@@ -39,11 +39,11 @@ export class Book {
       referencedColumnName: 'id',
     },
   })
-  authors?: Author[];
+  declare authors?: Author[];
 
   @Column({ type: 'timestamp', default: () => 'CURRENT_TIMESTAMP' })
-  createdAt: Date;
+  declare createdAt: Date;
 
   @Column({ type: 'timestamp', default: () => 'CURRENT_TIMESTAMP' })
-  updatedAt: Date;
+  declare updatedAt: Date;
 }

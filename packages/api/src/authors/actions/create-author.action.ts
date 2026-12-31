@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { FilesService } from '../../files/files.service';
+import { FilesForAuthorsService } from '../../files/files-for-authors.service';
 import type { UploadedFile } from '../../files/files.types';
 import { AuthorsService } from '../authors.service';
 import type { CreateAuthorResult } from '../authors.types';
@@ -12,7 +12,7 @@ export class CreateAuthorAction {
   constructor(
     private readonly db: DataSource,
     private readonly authors: AuthorsService,
-    private readonly files: FilesService,
+    private readonly files: FilesForAuthorsService,
   ) {}
 
   async execute(

@@ -10,21 +10,21 @@ import { Director } from '../../directors/entities/director.entity';
 @Entity()
 export class Movie {
   @PrimaryGeneratedColumn('uuid')
-  id!: string;
+  declare id: string;
 
   @Column()
-  title!: string;
+  declare title: string;
 
   @Column({ nullable: true, type: 'text' })
-  genre!: string | null;
+  declare genre: string | null;
 
   @Column({ nullable: true, type: 'int' })
-  releaseYear!: number | null;
+  declare releaseYear: number | null;
 
   @Column({ nullable: true, type: 'text' })
-  poster!: string | null;
+  declare poster: string | null;
 
-  @ManyToMany(() => Director, (director: Director) => director.moviesManyToMany)
+  @ManyToMany(() => Director, (director: Director) => director.movies)
   @JoinTable({
     name: 'movie_directors',
     joinColumn: {
@@ -36,11 +36,11 @@ export class Movie {
       referencedColumnName: 'id',
     },
   })
-  directors?: Director[];
+  declare directors?: Director[];
 
   @Column({ type: 'timestamp', default: () => 'CURRENT_TIMESTAMP' })
-  createdAt!: Date;
+  declare createdAt: Date;
 
   @Column({ type: 'timestamp', default: () => 'CURRENT_TIMESTAMP' })
-  updatedAt!: Date;
+  declare updatedAt: Date;
 }

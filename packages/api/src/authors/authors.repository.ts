@@ -29,6 +29,10 @@ export class AuthorsRepository {
       .getMany();
   }
 
+  isPhotoInUse(photo: string): Promise<boolean> {
+    return this.authors.existsBy({ photo });
+  }
+
   count(): Promise<number> {
     return this.authors.count();
   }

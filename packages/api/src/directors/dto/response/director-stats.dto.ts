@@ -6,5 +6,5 @@ export class DirectorStatsDto {
     minimum: 0,
     description: 'Общее количество режиссёров',
   })
-  total: number;
+  declare total: number;
 }

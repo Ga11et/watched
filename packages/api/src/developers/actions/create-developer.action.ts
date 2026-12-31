@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { FilesService } from '../../files/files.service';
+import { FilesForDevelopersService } from '../../files/files-for-developers.service';
 import type { UploadedFile } from '../../files/files.types';
 import { DevelopersService } from '../developers.service';
 import type { CreateDeveloperResult } from '../developers.types';
@@ -12,7 +12,7 @@ export class CreateDeveloperAction {
   constructor(
     private readonly db: DataSource,
     private readonly developers: DevelopersService,
-    private readonly files: FilesService,
+    private readonly files: FilesForDevelopersService,
   ) {}
 
   async execute(

@@ -7,3 +7,8 @@ export interface UploadedFile {
   readonly path: string;
   readonly contentType: string;
 }
+
+export interface StoreUploadInput extends UploadedFile {
+  readonly ownerId: string;
+  readonly expiresAt: Date;
+}
