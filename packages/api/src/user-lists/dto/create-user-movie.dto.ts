@@ -19,7 +19,7 @@ export class CreateUserMovieDto {
   })
   @IsString()
   @Matches(/\S/)
-  title: string;
+  declare readonly title: string;
 
   @ApiPropertyOptional({
     type: 'integer',
@@ -32,15 +32,15 @@ export class CreateUserMovieDto {
   @IsInt()
   @Min(0)
   @Max(100)
-  rating?: number;
+  declare readonly rating?: number;
 
   @ApiPropertyOptional({ format: 'date-time', nullable: true })
   @IsOptional()
   @IsDateString()
-  watchedAt?: string;
+  declare readonly watchedAt?: string;
 
   @ApiPropertyOptional({ nullable: true })
   @IsOptional()
   @IsString()
-  comment?: string;
+  declare readonly comment?: string;
 }

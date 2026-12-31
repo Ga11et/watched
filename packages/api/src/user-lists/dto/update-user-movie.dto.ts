@@ -16,15 +16,15 @@ export class UpdateUserMovieDto {
   @IsInt()
   @Min(0)
   @Max(100)
-  rating?: number;
+  declare readonly rating?: number;
 
   @ApiPropertyOptional({ format: 'date-time' })
   @IsOptional()
   @IsDateString()
-  watchedAt?: string;
+  declare readonly watchedAt?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
-  comment?: string;
+  declare readonly comment?: string;
 }

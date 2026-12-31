@@ -9,7 +9,7 @@ import type { GameDto } from './dto/response/game.dto';
 import type { Game } from './entities/game.entity';
 import { toGameDto, toGameStatsDto } from './games.mapper';
 import { GamesRepository } from './games.repository';
-import type { GameCompanies } from './games.types';
+import type { GameCompanies, GameCover } from './games.types';
 
 @Injectable()
 export class GamesService {
@@ -61,8 +61,8 @@ export class GamesService {
   }
 
   // У игр пока действует multipart и прежнее соглашение об именах файлов.
-  async saveCover(cover: Express.Multer.File): Promise<string> {
-    const name = `${Date.now()}-${basename(cover.originalname)}`;
+  async saveCover(cover: GameCover): Promise<string> {
+    const name = `${Date.now()}-${basename(cover.originalName)}`;
     const folder = join('uploads', 'games');
     await mkdir(folder, { recursive: true });
     await writeFile(join(folder, name), cover.buffer, { flag: 'wx' });

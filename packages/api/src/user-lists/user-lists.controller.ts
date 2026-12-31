@@ -284,7 +284,7 @@ export class UserListsController {
     @Body() dto: CreateUserMovieDto,
   ): Promise<UserMovieDto> {
     return this.movieResult(
-      await this.createUserMovie.execute(request.user.id, dto),
+      await this.createUserMovie.execute({ ...dto, userId: request.user.id }),
     );
   }
 
@@ -300,7 +300,11 @@ export class UserListsController {
     @Body() dto: UpdateUserMovieDto,
   ): Promise<UserMovieDto> {
     return this.movieResult(
-      await this.updateUserMovie.execute(id, request.user, dto),
+      await this.updateUserMovie.execute({
+        ...dto,
+        entryId: id,
+        actor: request.user,
+      }),
     );
   }
 

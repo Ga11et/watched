@@ -1,9 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import type { CreateGameDto } from '../dto/create-game.dto';
 import { Game } from '../entities/game.entity';
 import { GamesService } from '../games.service';
-import type { CreateGameResult } from '../games.types';
+import type { CreateGameInput, CreateGameResult } from '../games.types';
 import { CheckGameCompaniesQuery } from '../queries/check-game-companies.query';
 
 @Injectable()
@@ -14,13 +13,13 @@ export class CreateGameAction {
     private readonly companies: CheckGameCompaniesQuery,
   ) {}
 
-  async execute(
-    dto: Readonly<CreateGameDto>,
-    cover?: Express.Multer.File,
-  ): Promise<CreateGameResult> {
+  async execute({
+    cover,
+    ...fields
+  }: CreateGameInput): Promise<CreateGameResult> {
     let newCover: string | null = null;
     try {
-      if (!dto.title?.trim()) {
+      if (!fields.title?.trim()) {
         return {
           status: 'error',
           details: {
@@ -31,7 +30,7 @@ export class CreateGameAction {
         };
       }
       return await this.db.transaction(async (manager) => {
-        const links = await this.companies.execute(dto, manager);
+        const links = await this.companies.execute(fields, manager);
         if (links.status === 'error') {
           return {
             status: 'error',
@@ -40,16 +39,16 @@ export class CreateGameAction {
           };
         }
         const game = new Game();
-        game.title = dto.title;
-        game.completionDate = dto.completionDate
-          ? new Date(dto.completionDate)
+        game.title = fields.title;
+        game.completionDate = fields.completionDate
+          ? new Date(fields.completionDate)
           : new Date();
-        game.playTimeHours = dto.playTimeHours ?? null;
-        game.rating = dto.rating ?? null;
-        game.comment = dto.comment ?? null;
+        game.playTimeHours = fields.playTimeHours ?? null;
+        game.rating = fields.rating ?? null;
+        game.comment = fields.comment ?? null;
         if (cover) newCover = await this.games.saveCover(cover);
         game.cover = newCover;
-        const saved = await this.games.save(game, dto, manager);
+        const saved = await this.games.save(game, fields, manager);
         return { status: 'success', details: saved, message: 'Игра создана' };
       });
     } catch {

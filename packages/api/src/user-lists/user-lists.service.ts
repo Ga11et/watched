@@ -16,11 +16,9 @@ import type { CurrentUserBookDto } from './dto/response/current-user-book.dto';
 import type { UserBookEntryDto } from './dto/response/user-book-entry.dto';
 import type { CreateUserBookDto } from './dto/create-user-book.dto';
 import { CreateUserGameDto } from './dto/create-user-game.dto';
-import type { CreateUserMovieDto } from './dto/create-user-movie.dto';
 import { CreateUserSeriesDto } from './dto/create-user-series.dto';
 import type { UpdateUserBookDto } from './dto/update-user-book.dto';
 import { UpdateUserGameDto } from './dto/update-user-game.dto';
-import type { UpdateUserMovieDto } from './dto/update-user-movie.dto';
 import { UpdateUserSeriesDto } from './dto/update-user-series.dto';
 import { Book } from '../books/entities/book.entity';
 import { Author } from '../authors/entities/author.entity';
@@ -32,7 +30,11 @@ import {
   toUserSeriesDto,
 } from './user-lists.mapper';
 import { UserListsRepository } from './user-lists.repository';
-import type { ListsByOwner, UserListCounts } from './user-lists.types';
+import type {
+  ListsByOwner,
+  MovieEntryFields,
+  UserListCounts,
+} from './user-lists.types';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -265,15 +267,15 @@ export class UserListsService {
 
   async createMovieEntry(
     ids: { readonly userId: string; readonly movieId: string },
-    dto: CreateUserMovieDto,
+    fields: MovieEntryFields,
     manager: EntityManager,
   ): Promise<UserMovie> {
     const entry = new UserMovie();
     entry.userId = ids.userId;
     entry.movieId = ids.movieId;
-    entry.rating = dto.rating ?? null;
-    entry.watchedAt = dto.watchedAt ? new Date(dto.watchedAt) : null;
-    entry.comment = dto.comment ?? null;
+    entry.rating = fields.rating ?? null;
+    entry.watchedAt = fields.watchedAt ? new Date(fields.watchedAt) : null;
+    entry.comment = fields.comment ?? null;
     return this.lists.saveMovie(entry, manager);
   }
 
@@ -284,18 +286,18 @@ export class UserListsService {
   async updateMovieEntry(
     id: string,
     actor: AuthUser,
-    dto: UpdateUserMovieDto,
+    fields: MovieEntryFields,
     manager: EntityManager,
   ): Promise<UserMovie | 'not_found' | 'forbidden'> {
     const entry = await this.lists.findMovie(id, manager);
     if (!entry) return 'not_found';
     if (!this.canAccessResource(actor, entry.userId)) return 'forbidden';
 
-    if (dto.rating !== undefined) entry.rating = dto.rating;
-    if (dto.watchedAt !== undefined) {
-      entry.watchedAt = dto.watchedAt ? new Date(dto.watchedAt) : null;
+    if (fields.rating !== undefined) entry.rating = fields.rating;
+    if (fields.watchedAt !== undefined) {
+      entry.watchedAt = fields.watchedAt ? new Date(fields.watchedAt) : null;
     }
-    if (dto.comment !== undefined) entry.comment = dto.comment;
+    if (fields.comment !== undefined) entry.comment = fields.comment;
     return this.lists.saveMovie(entry, manager);
   }
 

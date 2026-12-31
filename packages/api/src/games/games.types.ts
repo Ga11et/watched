@@ -7,6 +7,35 @@ export interface GameCompanies {
   readonly publisherIds?: readonly string[];
 }
 
+export interface GameCover {
+  readonly originalName: string;
+  readonly buffer: Buffer;
+}
+
+export interface CreateGameInput extends GameCompanies {
+  readonly title: string;
+  readonly completionDate?: string | null;
+  readonly playTimeHours?: number | null;
+  readonly comment?: string | null;
+  readonly rating?: number | null;
+  readonly cover: GameCover | null;
+}
+
+export interface UpdateGameInput extends GameCompanies {
+  readonly gameId: string;
+  readonly title?: string;
+  readonly completionDate?: string | null;
+  readonly playTimeHours?: number | null;
+  readonly comment?: string | null;
+  readonly rating?: number | null;
+  readonly cover: GameCover | null;
+  readonly removeCover?: boolean;
+}
+
+export interface DeleteGameInput {
+  readonly gameId: string;
+}
+
 interface InvalidGameFields {
   readonly code: 'invalid';
   readonly violations: Readonly<Record<string, string>>;
