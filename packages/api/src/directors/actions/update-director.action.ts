@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { FilesForDirectorsService } from '../../files/files-for-directors.service';
+import { FileAttachmentsService } from '../../files/file-attachments.service';
 import type { UploadedFile } from '../../files/files.types';
 import { DirectorsService } from '../directors.service';
 import type {
@@ -14,7 +14,7 @@ export class UpdateDirectorAction {
   constructor(
     private readonly db: DataSource,
     private readonly directors: DirectorsService,
-    private readonly files: FilesForDirectorsService,
+    private readonly files: FileAttachmentsService,
   ) {}
 
   async execute(

@@ -8,7 +8,7 @@ import { FilesRepository } from './files.repository';
 import type { UploadRef, UploadedFile } from './files.types';
 
 @Injectable()
-export abstract class FileAttachmentsService {
+export class FileAttachmentsService {
   constructor(private readonly files: FilesRepository) {}
 
   async take(

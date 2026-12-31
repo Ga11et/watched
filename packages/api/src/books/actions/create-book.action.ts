@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { FilesForBooksService } from '../../files/files-for-books.service';
+import { FileAttachmentsService } from '../../files/file-attachments.service';
 import type { UploadedFile } from '../../files/files.types';
 import { BooksService } from '../books.service';
 import type { CreateBookResult } from '../books.types';
@@ -12,7 +12,7 @@ export class CreateBookAction {
   constructor(
     private readonly db: DataSource,
     private readonly books: BooksService,
-    private readonly files: FilesForBooksService,
+    private readonly files: FileAttachmentsService,
   ) {}
 
   async execute(

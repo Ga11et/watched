@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { FilesForMoviesService } from '../../files/files-for-movies.service';
+import { FileAttachmentsService } from '../../files/file-attachments.service';
 import type { UploadedFile } from '../../files/files.types';
 import type { CreateMovieDto } from '../dto/body/create-movie.dto';
 import { Movie } from '../entities/movie.entity';
@@ -12,7 +12,7 @@ export class CreateMovieAction {
   constructor(
     private readonly db: DataSource,
     private readonly movies: MoviesService,
-    private readonly files: FilesForMoviesService,
+    private readonly files: FileAttachmentsService,
   ) {}
 
   async execute(
