@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  static:
+    name: Static checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      NUXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &setup-node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: corepack enable pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - run: pnpm --filter client typecheck
+
+  api-e2e:
+    name: API E2E
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *setup-node
+      - run: corepack enable pnpm
+      - run: pnpm test
+        env:
+          # Dockerfile.api.dev installs the API dependencies inside the test image.
+          PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: 'false'
+
+  dependency-audit:
+    name: Dependency Audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - *setup-node
+      - run: corepack enable pnpm
+      - name: Audit all dependencies
+        id: audit
+        shell: bash
+        run: pnpm audit | tee "$RUNNER_TEMP/audit.log"
+      - name: Report available updates
+        if: ${{ !cancelled() && steps.audit.outcome != 'skipped' }}
+        shell: bash
+        run: |
+          report="$RUNNER_TEMP/outdated.txt"
+          # pnpm outdated exits 1 for available updates. Registry errors go to stderr.
+          if pnpm --recursive outdated > "$report"; then
+            echo 'All direct dependencies are up to date.' > "$report"
+          else
+            [[ $? == 1 && -s "$report" ]]
+          fi
+          {
+            echo '### pnpm audit'
+            tail -n 2 "$RUNNER_TEMP/audit.log"
+            echo '### pnpm outdated'
+            echo '```text'
+            cat "$report"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
