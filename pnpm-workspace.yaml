@@ -15,3 +15,19 @@ minimumReleaseAgeExclude:
   - '@nestjs/core@12.8.0'
   - '@nestjs/platform-express@12.8.0'
   - '@nestjs/testing@12.8.0'
+
+overrides:
+  # Nest CLI pins a vulnerable patch. Keep the Jest glob overrides scoped to its consumers.
+  '@nestjs/cli@12.1.0>minimatch': '11.0.31'
+  '@jest/reporters@30.5.2>glob': '15.0.20'
+  'jest-config@30.5.2>glob': '15.0.20'
+  'jest-runtime@30.5.2>glob': '15.0.20'
+  'test-exclude@7.0.2>glob': '15.0.20'
+  'test-exclude@7.0.2>minimatch': '11.0.31'
+
+  # These optional peers come from the client. The API uses neither CSS minification nor esbuild.
+  'terser-webpack-plugin@5>cssnano': '-'
+  'terser-webpack-plugin@5>csso': '-'
+  'terser-webpack-plugin@5>postcss': '-'
+  'terser-webpack-plugin@5>esbuild': '-'
+  'ts-jest@29>esbuild': '-'

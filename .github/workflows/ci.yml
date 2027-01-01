@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# The static job installs only the API. E2E installs its dependencies in Docker.
+env:
+  PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: 'false'
+
+jobs:
+  static:
+    name: Static checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &setup-node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: corepack enable pnpm
+      - run: pnpm --filter api install --frozen-lockfile
+      - run: pnpm check
+
+  api-e2e:
+    name: API E2E
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *setup-node
+      - run: corepack enable pnpm
+      - run: pnpm test
+
+  dependency-audit:
+    name: Dependency Audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - *setup-node
+      - run: corepack enable pnpm
+      - name: Audit API dependencies
+        id: audit
+        shell: bash
+        run: pnpm --filter api audit --fail-if-no-match | tee "$RUNNER_TEMP/audit.log"
+      - name: Summarize audit results
+        if: ${{ !cancelled() && steps.audit.outcome != 'skipped' }}
+        run: tail -n 2 "$RUNNER_TEMP/audit.log" >> "$GITHUB_STEP_SUMMARY"
