@@ -5,13 +5,13 @@ import { isUuid } from '../common/utils/uuid.util';
 import type { UploadedFile } from '../files/files.types';
 import {
   toDeveloperDto,
+  toDeveloperListItemDto,
   toDeveloperStatsDto,
-  toDeveloperDetailsDto,
 } from './developers.mapper';
 import { DevelopersRepository } from './developers.repository';
 import type { ListDevelopersQueryDto } from './dto/query/list-developers-query.dto';
-import type { DeveloperDetailsDto } from './dto/response/developer-details.dto';
 import type { DeveloperDto } from './dto/response/developer.dto';
+import type { DeveloperListItemDto } from './dto/response/developer-list-item.dto';
 import type { DeveloperStatsDto } from './dto/response/developer-stats.dto';
 import type { Developer } from './entities/developer.entity';
 
@@ -21,26 +21,25 @@ export class DevelopersService {
 
   constructor(private readonly developers: DevelopersRepository) {}
 
-  async findAll(query: ListDevelopersQueryDto): Promise<DeveloperDto[]> {
+  async findAll(
+    query: ListDevelopersQueryDto,
+  ): Promise<DeveloperListItemDto[]> {
     const developers = await this.developers.findAll(query);
-    return developers.map(toDeveloperDto);
+    return developers.map(toDeveloperListItemDto);
   }
 
   async getStats(): Promise<DeveloperStatsDto> {
     return toDeveloperStatsDto(await this.developers.count());
   }
 
-  async findOne(
-    id: string,
-    manager?: EntityManager,
-  ): Promise<DeveloperDetailsDto> {
+  async findOne(id: string, manager?: EntityManager): Promise<DeveloperDto> {
     const developer = isUuid(id)
       ? await this.developers.findById(id, manager)
       : null;
     if (!developer) {
       throw new NotFoundException(`Разработчик с ID ${id} не найден`);
     }
-    return toDeveloperDetailsDto(developer);
+    return toDeveloperDto(developer);
   }
 
   async findByIdForUpdate(
@@ -54,7 +53,7 @@ export class DevelopersService {
   async save(
     developer: Developer,
     manager: EntityManager,
-  ): Promise<DeveloperDetailsDto> {
+  ): Promise<DeveloperDto> {
     const saved = await this.developers.save(developer, manager);
     return this.findOne(saved.id, manager);
   }

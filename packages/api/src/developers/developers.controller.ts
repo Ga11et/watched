@@ -44,8 +44,8 @@ import { CreateDeveloperDto } from './dto/body/create-developer.dto';
 import { UpdateDeveloperDto } from './dto/body/update-developer.dto';
 import { DeveloperIdParamsDto } from './dto/params/developer-id-params.dto';
 import { ListDevelopersQueryDto } from './dto/query/list-developers-query.dto';
-import { DeveloperDetailsDto } from './dto/response/developer-details.dto';
 import { DeveloperDto } from './dto/response/developer.dto';
+import { DeveloperListItemDto } from './dto/response/developer-list-item.dto';
 import { DeveloperStatsDto } from './dto/response/developer-stats.dto';
 
 @ApiTags('developers')
@@ -73,12 +73,14 @@ export class DevelopersController {
     summary: 'Получить список разработчиков или найти по названию',
     description: 'Доступно GUEST, USER и ADMIN.',
   })
-  @ApiOkResponse({ type: [DeveloperDto] })
+  @ApiOkResponse({ type: [DeveloperListItemDto] })
   @ApiUnprocessableEntityResponse({
     type: ApiErrorDto,
     description: 'Недопустимые параметры запроса',
   })
-  findAll(@Query() query: ListDevelopersQueryDto): Promise<DeveloperDto[]> {
+  findAll(
+    @Query() query: ListDevelopersQueryDto,
+  ): Promise<DeveloperListItemDto[]> {
     return this.developersService.findAll(query);
   }
 
@@ -99,12 +101,12 @@ export class DevelopersController {
     summary: 'Получить разработчика и его игры по ID',
     description: 'Доступно GUEST, USER и ADMIN.',
   })
-  @ApiOkResponse({ type: DeveloperDetailsDto })
+  @ApiOkResponse({ type: DeveloperDto })
   @ApiNotFoundResponse({
     type: ApiErrorDto,
     description: 'Разработчик не найден',
   })
-  findOne(@Param() { id }: DeveloperIdParamsDto): Promise<DeveloperDetailsDto> {
+  findOne(@Param() { id }: DeveloperIdParamsDto): Promise<DeveloperDto> {
     return this.developersService.findOne(id);
   }
 
@@ -114,7 +116,7 @@ export class DevelopersController {
     summary: 'Создать разработчика',
     description: 'ADMIN может указать ID собственной загрузки из POST /files.',
   })
-  @ApiCreatedResponse({ type: DeveloperDetailsDto })
+  @ApiCreatedResponse({ type: DeveloperDto })
   @ApiBadRequestResponse({
     type: ApiErrorDto,
     description: 'Некорректное тело запроса',
@@ -130,7 +132,7 @@ export class DevelopersController {
   async create(
     @Req() request: RequestWithUser,
     @Body() dto: CreateDeveloperDto,
-  ): Promise<DeveloperDetailsDto> {
+  ): Promise<DeveloperDto> {
     const result = await this.createDeveloper.execute({
       ...dto,
       ownerId: request.user.id,
@@ -154,7 +156,7 @@ export class DevelopersController {
     description:
       'ADMIN может обновить отдельные поля. Пропущенные поля сохраняются. Значение null очищает comment или снимает логотип по photoId. Для замены логотипа передайте ID собственной загрузки из POST /files. Каждый успешный PATCH обновляет updatedAt, в том числе при передаче прежних значений или пустого объекта {}.',
   })
-  @ApiOkResponse({ type: DeveloperDetailsDto })
+  @ApiOkResponse({ type: DeveloperDto })
   @ApiBadRequestResponse({
     type: ApiErrorDto,
     description: 'Некорректное тело запроса',
@@ -175,7 +177,7 @@ export class DevelopersController {
     @Req() request: RequestWithUser,
     @Param() { id }: DeveloperIdParamsDto,
     @Body() dto: UpdateDeveloperDto,
-  ): Promise<DeveloperDetailsDto> {
+  ): Promise<DeveloperDto> {
     const result = await this.updateDeveloper.execute({
       ...dto,
       ownerId: request.user.id,

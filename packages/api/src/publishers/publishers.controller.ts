@@ -44,8 +44,8 @@ import { CreatePublisherDto } from './dto/body/create-publisher.dto';
 import { UpdatePublisherDto } from './dto/body/update-publisher.dto';
 import { PublisherIdParamsDto } from './dto/params/publisher-id-params.dto';
 import { ListPublishersQueryDto } from './dto/query/list-publishers-query.dto';
-import { PublisherDetailsDto } from './dto/response/publisher-details.dto';
 import { PublisherDto } from './dto/response/publisher.dto';
+import { PublisherListItemDto } from './dto/response/publisher-list-item.dto';
 import { PublisherStatsDto } from './dto/response/publisher-stats.dto';
 
 @ApiTags('publishers')
@@ -73,12 +73,14 @@ export class PublishersController {
     summary: 'Получить список издателей или найти по названию',
     description: 'Доступно GUEST, USER и ADMIN.',
   })
-  @ApiOkResponse({ type: [PublisherDto] })
+  @ApiOkResponse({ type: [PublisherListItemDto] })
   @ApiUnprocessableEntityResponse({
     type: ApiErrorDto,
     description: 'Недопустимые параметры запроса',
   })
-  findAll(@Query() query: ListPublishersQueryDto): Promise<PublisherDto[]> {
+  findAll(
+    @Query() query: ListPublishersQueryDto,
+  ): Promise<PublisherListItemDto[]> {
     return this.publishersService.findAll(query);
   }
 
@@ -99,9 +101,9 @@ export class PublishersController {
     summary: 'Получить издателя с играми по ID',
     description: 'Доступно GUEST, USER и ADMIN.',
   })
-  @ApiOkResponse({ type: PublisherDetailsDto })
+  @ApiOkResponse({ type: PublisherDto })
   @ApiNotFoundResponse({ type: ApiErrorDto, description: 'Издатель не найден' })
-  findOne(@Param() { id }: PublisherIdParamsDto): Promise<PublisherDetailsDto> {
+  findOne(@Param() { id }: PublisherIdParamsDto): Promise<PublisherDto> {
     return this.publishersService.findOne(id);
   }
 
@@ -111,7 +113,7 @@ export class PublishersController {
     summary: 'Создать издателя',
     description: 'ADMIN может указать ID собственной загрузки из POST /files.',
   })
-  @ApiCreatedResponse({ type: PublisherDetailsDto })
+  @ApiCreatedResponse({ type: PublisherDto })
   @ApiBadRequestResponse({
     type: ApiErrorDto,
     description: 'Некорректное тело запроса',
@@ -127,7 +129,7 @@ export class PublishersController {
   async create(
     @Req() request: RequestWithUser,
     @Body() dto: CreatePublisherDto,
-  ): Promise<PublisherDetailsDto> {
+  ): Promise<PublisherDto> {
     const result = await this.createPublisher.execute({
       ...dto,
       ownerId: request.user.id,
@@ -151,7 +153,7 @@ export class PublishersController {
     description:
       'ADMIN может обновить отдельные поля. Пропущенные поля сохраняются. Значение null очищает comment или снимает логотип по photoId. Для замены логотипа передайте ID собственной загрузки из POST /files. Каждый успешный PATCH обновляет updatedAt, в том числе при передаче прежних значений или пустого объекта {}.',
   })
-  @ApiOkResponse({ type: PublisherDetailsDto })
+  @ApiOkResponse({ type: PublisherDto })
   @ApiBadRequestResponse({
     type: ApiErrorDto,
     description: 'Некорректное тело запроса',
@@ -169,7 +171,7 @@ export class PublishersController {
     @Req() request: RequestWithUser,
     @Param() { id }: PublisherIdParamsDto,
     @Body() dto: UpdatePublisherDto,
-  ): Promise<PublisherDetailsDto> {
+  ): Promise<PublisherDto> {
     const result = await this.updatePublisher.execute({
       ...dto,
       ownerId: request.user.id,

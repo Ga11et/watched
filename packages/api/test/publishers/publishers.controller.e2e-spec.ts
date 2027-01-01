@@ -441,8 +441,8 @@ describe('PublishersController (e2e)', () => {
   describe('OpenAPI издателей', () => {
     let document: OpenAPIObject;
     const uuidV4Pattern: unknown = expect.stringContaining('-4[0-9a-fA-F]');
+    const listItemRef = { $ref: '#/components/schemas/PublisherListItemDto' };
     const publisherRef = { $ref: '#/components/schemas/PublisherDto' };
-    const detailsRef = { $ref: '#/components/schemas/PublisherDetailsDto' };
     const statsRef = { $ref: '#/components/schemas/PublisherStatsDto' };
     const errorRef = { $ref: '#/components/schemas/ApiErrorDto' };
 
@@ -530,7 +530,7 @@ describe('PublishersController (e2e)', () => {
         method: 'get',
         path: '/publishers',
         status: 200,
-        schema: { type: 'array', items: publisherRef },
+        schema: { type: 'array', items: listItemRef },
         errors: [403, 422],
       },
       {
@@ -544,21 +544,21 @@ describe('PublishersController (e2e)', () => {
         method: 'get',
         path: '/publishers/{id}',
         status: 200,
-        schema: detailsRef,
+        schema: publisherRef,
         errors: [403, 404],
       },
       {
         method: 'post',
         path: '/publishers',
         status: 201,
-        schema: detailsRef,
+        schema: publisherRef,
         errors: [400, 403, 415, 422],
       },
       {
         method: 'patch',
         path: '/publishers/{id}',
         status: 200,
-        schema: detailsRef,
+        schema: publisherRef,
         errors: [400, 403, 404, 415, 422],
       },
       {
@@ -602,7 +602,7 @@ describe('PublishersController (e2e)', () => {
       },
     );
 
-    it.each(['PublisherDto', 'PublisherDetailsDto'])(
+    it.each(['PublisherListItemDto', 'PublisherDto'])(
       'описывает все поля, допустимость null и формат дат в %s',
       (dto) => {
         const schema = document.components?.schemas?.[dto];
@@ -633,12 +633,14 @@ describe('PublishersController (e2e)', () => {
 
     it('требует массив PublisherGameDto только в карточке издателя', () => {
       const schemas = document.components?.schemas;
-      expect(schemas?.PublisherDto).not.toHaveProperty('properties.games');
-      expect(schemas?.PublisherDetailsDto).toHaveProperty(
+      expect(schemas?.PublisherListItemDto).not.toHaveProperty(
+        'properties.games',
+      );
+      expect(schemas?.PublisherDto).toHaveProperty(
         'required',
         expect.arrayContaining(['games']),
       );
-      expect(schemas?.PublisherDetailsDto).toHaveProperty('properties.games', {
+      expect(schemas?.PublisherDto).toHaveProperty('properties.games', {
         type: 'array',
         description: 'Игры издателя по возрастанию ID',
         items: { $ref: '#/components/schemas/PublisherGameDto' },

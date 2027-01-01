@@ -1,12 +1,14 @@
 import { toPublisherGameDto } from '../games/games-for-companies.mapper';
 import type { GamePublisherDto } from './dto/response/game-publisher.dto';
-import type { PublisherDetailsDto } from './dto/response/publisher-details.dto';
-import type { PublisherStatsDto } from './dto/response/publisher-stats.dto';
 import type { PublisherDto } from './dto/response/publisher.dto';
+import type { PublisherListItemDto } from './dto/response/publisher-list-item.dto';
+import type { PublisherStatsDto } from './dto/response/publisher-stats.dto';
 import type { Publisher } from './entities/publisher.entity';
 import type { PublisherForGame } from './publishers.types';
 
-export function toPublisherDto(publisher: Publisher): PublisherDto {
+export function toPublisherListItemDto(
+  publisher: Publisher,
+): PublisherListItemDto {
   return {
     id: publisher.id,
     fullName: publisher.fullName,
@@ -17,12 +19,10 @@ export function toPublisherDto(publisher: Publisher): PublisherDto {
   };
 }
 
-export function toPublisherDetailsDto(
-  publisher: Publisher,
-): PublisherDetailsDto {
+export function toPublisherDto(publisher: Publisher): PublisherDto {
   if (!publisher.games) throw new Error('Игры издателя не загружены');
   return {
-    ...toPublisherDto(publisher),
+    ...toPublisherListItemDto(publisher),
     games: publisher.games.map(toPublisherGameDto),
   };
 }
