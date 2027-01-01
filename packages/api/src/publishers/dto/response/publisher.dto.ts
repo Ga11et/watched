@@ -1,25 +1,11 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { PublisherGameDto } from '../../../games/dto/response/publisher-game.dto';
+import { PublisherListItemDto } from './publisher-list-item.dto';
 
-export class PublisherDto {
-  @ApiProperty({ format: 'uuid' })
-  declare id: string;
-
-  @ApiProperty({ example: 'CD Projekt' })
-  declare fullName: string;
-
+export class PublisherDto extends PublisherListItemDto {
   @ApiProperty({
-    type: String,
-    nullable: true,
-    example: '/uploads/publishers/92cad744-3fa5-470c-b4f3-908e5249e22e.png',
+    type: [PublisherGameDto],
+    description: 'Игры издателя по возрастанию ID',
   })
-  declare photo: string | null;
-
-  @ApiProperty({ type: String, nullable: true })
-  declare comment: string | null;
-
-  @ApiProperty({ format: 'date-time' })
-  declare createdAt: string;
-
-  @ApiProperty({ format: 'date-time' })
-  declare updatedAt: string;
+  declare games: PublisherGameDto[];
 }

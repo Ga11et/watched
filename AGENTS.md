@@ -13,6 +13,12 @@
 | Любые изменения в `packages/client/`                                                                                | [Проверка фронтенда](docs/rules/frontend-verification.md) |
 | Создание или перенос хелперов в `packages/client/`                                                                  | [Модули фронтенда](docs/rules/frontend-modules.md)        |
 
+## Коммиты
+
+Для `commit-loop` используйте [проектный pre-commit](.githooks/pre-commit).
+Если в новом клоне хуки ещё не настроены, выполните `pnpm hooks:install` из корня.
+Для повторной проверки индекса запустите `git hook run pre-commit`.
+
 ## Тесты
 
 - Для запуска всех E2E-тестов API используйте только `pnpm test` из корня репозитория.

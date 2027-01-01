@@ -1,12 +1,14 @@
 import { toDeveloperGameDto } from '../games/games-for-companies.mapper';
 import type { DeveloperForGame } from './developers.types';
-import type { DeveloperDetailsDto } from './dto/response/developer-details.dto';
-import type { DeveloperStatsDto } from './dto/response/developer-stats.dto';
 import type { DeveloperDto } from './dto/response/developer.dto';
+import type { DeveloperListItemDto } from './dto/response/developer-list-item.dto';
+import type { DeveloperStatsDto } from './dto/response/developer-stats.dto';
 import type { GameDeveloperDto } from './dto/response/game-developer.dto';
 import type { Developer } from './entities/developer.entity';
 
-export function toDeveloperDto(developer: Developer): DeveloperDto {
+export function toDeveloperListItemDto(
+  developer: Developer,
+): DeveloperListItemDto {
   return {
     id: developer.id,
     fullName: developer.fullName,
@@ -17,12 +19,10 @@ export function toDeveloperDto(developer: Developer): DeveloperDto {
   };
 }
 
-export function toDeveloperDetailsDto(
-  developer: Developer,
-): DeveloperDetailsDto {
+export function toDeveloperDto(developer: Developer): DeveloperDto {
   if (!developer.games) throw new Error('Игры разработчика не загружены');
   return {
-    ...toDeveloperDto(developer),
+    ...toDeveloperListItemDto(developer),
     games: developer.games.map(toDeveloperGameDto),
   };
 }

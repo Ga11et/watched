@@ -1,5 +1,5 @@
 import type { ActionResult } from '../common/action.types';
-import type { PublisherDetailsDto } from './dto/response/publisher-details.dto';
+import type { PublisherDto } from './dto/response/publisher.dto';
 
 export interface CreatePublisherInput {
   readonly ownerId: string;
@@ -22,7 +22,7 @@ export interface DeletePublisherInput {
 
 export type CreatePublisherResult = Exclude<
   ActionResult<
-    PublisherDetailsDto,
+    PublisherDto,
     { readonly code: 'photo_unavailable' | 'internal_error' }
   >,
   { status: 'skip' }
@@ -30,7 +30,7 @@ export type CreatePublisherResult = Exclude<
 
 export type UpdatePublisherResult = Exclude<
   ActionResult<
-    PublisherDetailsDto,
+    PublisherDto,
     {
       readonly code:
         'publisher_not_found' | 'photo_unavailable' | 'internal_error';

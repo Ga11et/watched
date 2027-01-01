@@ -5,13 +5,13 @@ import { isUuid } from '../common/utils/uuid.util';
 import type { UploadedFile } from '../files/files.types';
 import {
   toPublisherDto,
+  toPublisherListItemDto,
   toPublisherStatsDto,
-  toPublisherDetailsDto,
 } from './publishers.mapper';
 import { PublishersRepository } from './publishers.repository';
 import type { ListPublishersQueryDto } from './dto/query/list-publishers-query.dto';
-import type { PublisherDetailsDto } from './dto/response/publisher-details.dto';
 import type { PublisherDto } from './dto/response/publisher.dto';
+import type { PublisherListItemDto } from './dto/response/publisher-list-item.dto';
 import type { PublisherStatsDto } from './dto/response/publisher-stats.dto';
 import type { Publisher } from './entities/publisher.entity';
 
@@ -21,26 +21,25 @@ export class PublishersService {
 
   constructor(private readonly publishers: PublishersRepository) {}
 
-  async findAll(query: ListPublishersQueryDto): Promise<PublisherDto[]> {
+  async findAll(
+    query: ListPublishersQueryDto,
+  ): Promise<PublisherListItemDto[]> {
     const publishers = await this.publishers.findAll(query);
-    return publishers.map(toPublisherDto);
+    return publishers.map(toPublisherListItemDto);
   }
 
   async getStats(): Promise<PublisherStatsDto> {
     return toPublisherStatsDto(await this.publishers.count());
   }
 
-  async findOne(
-    id: string,
-    manager?: EntityManager,
-  ): Promise<PublisherDetailsDto> {
+  async findOne(id: string, manager?: EntityManager): Promise<PublisherDto> {
     const publisher = isUuid(id)
       ? await this.publishers.findById(id, manager)
       : null;
     if (!publisher) {
       throw new NotFoundException(`Издатель с ID ${id} не найден`);
     }
-    return toPublisherDetailsDto(publisher);
+    return toPublisherDto(publisher);
   }
 
   async findByIdForUpdate(
@@ -54,7 +53,7 @@ export class PublishersService {
   async save(
     publisher: Publisher,
     manager: EntityManager,
-  ): Promise<PublisherDetailsDto> {
+  ): Promise<PublisherDto> {
     // Игры загружаем только для ответа, чтобы save не менял связи.
     const saved = await this.publishers.save(publisher, manager);
     return this.findOne(saved.id, manager);

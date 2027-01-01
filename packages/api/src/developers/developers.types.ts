@@ -1,5 +1,5 @@
 import type { ActionResult } from '../common/action.types';
-import type { DeveloperDetailsDto } from './dto/response/developer-details.dto';
+import type { DeveloperDto } from './dto/response/developer.dto';
 
 export interface CreateDeveloperInput {
   readonly ownerId: string;
@@ -22,7 +22,7 @@ export interface DeleteDeveloperInput {
 
 export type CreateDeveloperResult = Exclude<
   ActionResult<
-    DeveloperDetailsDto,
+    DeveloperDto,
     { readonly code: 'photo_unavailable' | 'internal_error' }
   >,
   { status: 'skip' }
@@ -30,7 +30,7 @@ export type CreateDeveloperResult = Exclude<
 
 export type UpdateDeveloperResult = Exclude<
   ActionResult<
-    DeveloperDetailsDto,
+    DeveloperDto,
     {
       readonly code:
         'developer_not_found' | 'photo_unavailable' | 'internal_error';

@@ -438,8 +438,8 @@ describe('DevelopersController (e2e)', () => {
   describe('OpenAPI разработчиков', () => {
     let document: OpenAPIObject;
     const uuidV4Pattern: unknown = expect.stringContaining('-4[0-9a-fA-F]');
+    const listItemRef = { $ref: '#/components/schemas/DeveloperListItemDto' };
     const developerRef = { $ref: '#/components/schemas/DeveloperDto' };
-    const detailsRef = { $ref: '#/components/schemas/DeveloperDetailsDto' };
     const statsRef = { $ref: '#/components/schemas/DeveloperStatsDto' };
     const errorRef = { $ref: '#/components/schemas/ApiErrorDto' };
 
@@ -527,7 +527,7 @@ describe('DevelopersController (e2e)', () => {
         method: 'get',
         path: '/developers',
         status: 200,
-        schema: { type: 'array', items: developerRef },
+        schema: { type: 'array', items: listItemRef },
         errors: [403, 422],
       },
       {
@@ -541,21 +541,21 @@ describe('DevelopersController (e2e)', () => {
         method: 'get',
         path: '/developers/{id}',
         status: 200,
-        schema: detailsRef,
+        schema: developerRef,
         errors: [403, 404],
       },
       {
         method: 'post',
         path: '/developers',
         status: 201,
-        schema: detailsRef,
+        schema: developerRef,
         errors: [400, 403, 415, 422],
       },
       {
         method: 'patch',
         path: '/developers/{id}',
         status: 200,
-        schema: detailsRef,
+        schema: developerRef,
         errors: [400, 403, 404, 415, 422],
       },
       {
@@ -599,7 +599,7 @@ describe('DevelopersController (e2e)', () => {
       },
     );
 
-    it.each(['DeveloperDto', 'DeveloperDetailsDto'])(
+    it.each(['DeveloperListItemDto', 'DeveloperDto'])(
       'описывает все поля, допустимость null и формат дат в %s',
       (dto) => {
         const schema = document.components?.schemas?.[dto];
@@ -630,12 +630,14 @@ describe('DevelopersController (e2e)', () => {
 
     it('требует массив DeveloperGameDto только в карточке разработчика', () => {
       const schemas = document.components?.schemas;
-      expect(schemas?.DeveloperDto).not.toHaveProperty('properties.games');
-      expect(schemas?.DeveloperDetailsDto).toHaveProperty(
+      expect(schemas?.DeveloperListItemDto).not.toHaveProperty(
+        'properties.games',
+      );
+      expect(schemas?.DeveloperDto).toHaveProperty(
         'required',
         expect.arrayContaining(['games']),
       );
-      expect(schemas?.DeveloperDetailsDto).toMatchObject({
+      expect(schemas?.DeveloperDto).toMatchObject({
         properties: {
           games: {
             type: 'array',
