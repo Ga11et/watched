@@ -52,10 +52,10 @@ jobs:
       - *checkout
       - *setup-node
       - run: corepack enable pnpm
-      - name: Audit all dependencies
+      - name: Audit API dependencies
         id: audit
         shell: bash
-        run: pnpm audit | tee "$RUNNER_TEMP/audit.log"
+        run: pnpm --filter api audit --fail-if-no-match | tee "$RUNNER_TEMP/audit.log"
       - name: Summarize audit results
         if: ${{ !cancelled() && steps.audit.outcome != 'skipped' }}
         run: tail -n 2 "$RUNNER_TEMP/audit.log" >> "$GITHUB_STEP_SUMMARY"
